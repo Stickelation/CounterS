@@ -71,6 +71,10 @@ Use **Import inventory file** to load a CounterS workspace or a Steam capture. `
 
 `/api/catalog` lists supported skin IDs, collections, float limits, and rarities. Souvenirs and Covert skins do not enter standard 10-item contracts. A contract needs prices for every input market name and every possible output market name. Export after analysis to obtain `requiredPriceNames` for missing quotes. Unknown or unsupported items must be removed from manually prepared workspace files; the CSFloat capture importer filters and reports them automatically.
 
+## Browse inventory
+
+Open **Inventory items** to browse weapon skins grouped by rarity. Use **Group by** to switch to collection, weapon, storage location, or a single list. Sort each group by import order, skin name, exact float, or price from the selected source. Missing prices stay at the bottom in both directions. Search narrows the displayed rows, and CounterS remembers your grouping and sorting choices. Use the separate pricing and ranking scope controls to change which skins enter the calculation.
+
 ## Pricing and ROI
 
 Gross ROI = `(Σ(output probability × output price) − Σ(input price)) / Σ(input price)`. No selling fees are deducted. Inputs are valued at current quoted market value, including owned skins. Each collection gets probability equal to its fraction of inputs; its eligible next-tier finishes split that probability equally. StatTrak states and rarities cannot be mixed.
@@ -81,7 +85,7 @@ Choose **CSROI estimates (bulk)** under **Price source** to opt in, then click *
 
 The local server shares a download across simultaneous refreshes and keeps it in memory for 15 minutes. The request to CSROI contains no inventory, SteamID, or market names. Missing estimates keep the affected scope from ranking. Switching to Steam restores the Steam quote set and any cooldown. Workspace exports retain Steam and imported prices in `prices` and CSROI estimates in `csroiPrices`, with `priceSource` recording the selected mode. An estimate uses the `csroi-estimate` source and its `timestamp` records the snapshot download. Both sets can be imported and used in standalone mode.
 
-CounterS checks evaluated contract inputs and outputs first, then checks the other weapon skins. Use **Steam request interval** to set a gap of three, four, or five seconds between uncached Market requests. Four seconds is the default. The browser remembers your choice and sends it with the next quote request. The server increases the minimum gap after rate limits. It also deduplicates requests and caches quotes and unavailable listings for five minutes. If Steam rate-limits the refresh, CounterS honors Steam's `Retry-After` with a one-minute minimum. When Steam gives no usable retry time, the pause starts at two minutes and doubles after consecutive rate limits, up to 15 minutes. The countdown survives page reloads. Click **Resume Steam prices** when the countdown ends.
+CounterS checks evaluated contract inputs and outputs first, then checks the other weapon skins. The server starts uncached Steam Market requests at least five seconds apart and increases the gap after rate limits. It deduplicates requests and caches quotes and unavailable listings for five minutes. If Steam rate-limits the refresh, CounterS honors Steam's `Retry-After` with a one-minute minimum. When Steam gives no usable retry time, the pause starts at two minutes and doubles after consecutive rate limits, up to 15 minutes. The countdown survives page reloads. Click **Resume Steam prices** when the countdown ends.
 
 While required Steam quotes are missing, CounterS reuses saved Steam quotes for up to 24 hours so long refreshes can finish across pauses. The browser saves recent Steam quotes when you replace or clear a workspace. The running server also saves successful Steam quotes in `data/.steam-price-cache.json` for reuse across restarts, browsers, and both loopback addresses. The file records only public market names, USD prices, and quote timestamps. Refreshing a fully priced scope reuses quotes for one hour. Steam quotes between one and 24 hours old stay available until a replacement quote arrives or Steam confirms there is no listing. A live refresh preserves prices outside the selected scope. Quotes retain their original timestamps.
 
@@ -93,7 +97,7 @@ Imported quotes support `steam-last-sale` for a user-supplied last-sale assertio
 
 ## Search scope and float rules
 
-Use **Rarity**, **Collection**, and **Location** above the pricing controls to limit both live pricing and contract search. Location can be the main inventory or an imported Storage Unit. Selections combine, and the app shows how many skins are in scope. Rankings appear after all selected skins and evaluated outputs have quotes. The filters are retained across page reloads. Loading or replacing inventory resets the filters to the full workspace.
+Use **Rarity** and **Location** above the pricing controls to limit both live pricing and contract search. Location can be the main inventory or an imported Storage Unit. Selections combine, and the app shows how many skins are in scope. Rankings appear after all selected skins and evaluated outputs have quotes. The filters are retained across page reloads. Loading or replacing inventory resets the filters to the full workspace.
 
 The analyzer ranks physical 10-item combinations within eligible rarity/StatTrak groups by gross expected ROI and returns the top ten. It checks up to 1,000,000 combinations. When the search exceeds that budget, it checks smaller groups in full when they fit their share and samples combinations throughout larger groups. Partial searches can miss higher-ROI contracts.
 

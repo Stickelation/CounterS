@@ -8,13 +8,14 @@ const capturePrefix='#steam-capture=';
 const reusablePriceAge=60*60_000;
 const resumablePriceAge=24*reusablePriceAge;
 const priceRetryKey='counters-price-retry-at';
-const priceIntervalKey='counters-price-interval';
 const marketCacheKey='counters-market-quotes';
-const priceInterval=$('#price-interval');
 const priceSourceSelect=$('#price-source');
 const scopeKey='counters-search-scope';
+const inventoryDisplayKey='counters-inventory-display';
+const inventoryCollator=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
 const rarityNames=['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified','Covert'];
-const rarityScope=$('#scope-rarity'),collectionScope=$('#scope-collection'),locationScope=$('#scope-location');
+const rarityScope=$('#scope-rarity'),locationScope=$('#scope-location');
+const inventoryGroup=$('#inventory-group'),inventorySort=$('#inventory-sort'),inventoryDirection=$('#inventory-direction');
 let capturePayload=!standalone&&location.hash.startsWith(capturePrefix)?location.hash.slice(capturePrefix.length):null;
 if(steamReturn||capturePayload!==null)history.replaceState(null,'',location.pathname);
 let skinsById=new Map(),state={inventory:[],prices:{},csroiPrices:{}},result=null,priceRefresh=null;
@@ -29,14 +30,10 @@ if(standalone){
  $('#steam-id-setup').hidden=true;
  $('#capture-instructions').textContent='Download the capture file and import it with Import inventory file.';
 }else{
- priceInterval.value='4';
  try{
   const retryAt=Number(localStorage.getItem(priceRetryKey));
   if(Number.isFinite(retryAt)&&retryAt>0)priceRetryAt=retryAt;
-  const interval=localStorage.getItem(priceIntervalKey);
-  if(['3','4','5'].includes(interval))priceInterval.value=interval;
  }catch{}
- priceInterval.onchange=()=>{try{localStorage.setItem(priceIntervalKey,priceInterval.value);}catch{}};
  const badge=$('#steam-badge');
  badge.onload=()=>{badge.hidden=false;$('#steam-sign-in-label').hidden=true;};
  badge.src='/api/skin-image?id=sign-in-badge';
@@ -44,7 +41,7 @@ if(standalone){
 function updateControls(){
  const busy=inventoryBusy||analyzing||Boolean(priceRefresh);
  for(const selector of ['#analyze','#import','#import-storage','#float-rule','#clear','#steam-accept'])$(selector).disabled=busy;
- for(const control of [rarityScope,collectionScope,locationScope])control.disabled=busy;
+ for(const control of [rarityScope,locationScope])control.disabled=busy;
  priceSourceSelect.value=priceSource;
  priceSourceSelect.disabled=busy;
  for(const selector of ['#steam-sign-in','#steam-reload','#steam-id','#connect'])$(selector).disabled=standalone||busy;
@@ -55,7 +52,6 @@ function updatePriceControl(){
  const csroi=priceSource==='csroi';
  const seconds=Math.ceil((priceRetryAt-Date.now())/1000);
  const cooling=!csroi&&!priceRefresh&&seconds>0;
- $('#price-pace').hidden=standalone||csroi;
  $('#csroi-disclosure').hidden=!csroi;
  button.disabled=standalone||inventoryBusy||analyzing||cooling;
  if(standalone)return;
@@ -89,34 +85,35 @@ function removeLegacyDemo(workspace){
 function skin(i){return skinsById.get(i.skinId);}
 function itemLocation(item){return item.storageUnit?`unit:${item.storageUnit}`:'main';}
 function scopedInventory(){
- const rarity=rarityScope.value,collection=collectionScope.value,location=locationScope.value;
- if(!rarity&&!collection&&!location)return state.inventory;
+ const rarity=rarityScope.value,location=locationScope.value;
+ if(!rarity&&!location)return state.inventory;
  return state.inventory.filter(item=>{
   const finish=skin(item);
-  return (!rarity||String(finish?.rarity)===rarity)&&(!collection||finish?.collection===collection)&&(!location||itemLocation(item)===location);
+  return (!rarity||String(finish?.rarity)===rarity)&&(!location||itemLocation(item)===location);
  });
 }
 function updateScopeOptions(saved={}){
- const rarities=new Set(),collections=new Map(),locations=new Map();
+ const rarities=new Set(),locations=new Map();
  for(const item of state.inventory){
   const finish=skin(item);
   if(!finish)continue;
   rarities.add(finish.rarity);
-  if(finish.collection!==undefined)collections.set(finish.collection,finish.collectionName??finish.collection);
   locations.set(itemLocation(item),item.storageUnit||'Main inventory');
  }
  const options=[
   [rarityScope,'All rarities',rarityNames.flatMap((label,id)=>rarities.has(id)?[[String(id),label]]:[]),saved.rarity],
-  [collectionScope,'All collections',[...collections].sort((a,b)=>a[1].localeCompare(b[1])),saved.collection],
   [locationScope,'All locations',[...locations].sort((a,b)=>a[1].localeCompare(b[1])),saved.location],
  ];
  for(const [control,label,entries,selected] of options){
-  control.innerHTML=`<option value="">${label}</option>${entries.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}`;
+  control.innerHTML=`<option value="">${label}</option>${entries.map(([id,name])=>{
+   const rarity=control===rarityScope?` data-rarity="${esc(id)}"`:'';
+   return `<option value="${esc(id)}"${rarity}>${esc(name)}</option>`;
+  }).join('')}`;
   control.value=entries.some(([id])=>id===selected)?selected:'';
  }
 }
 function saveScope(){
- try{localStorage.setItem(scopeKey,JSON.stringify({rarity:rarityScope.value,collection:collectionScope.value,location:locationScope.value}));}catch{}
+ try{localStorage.setItem(scopeKey,JSON.stringify({rarity:rarityScope.value,location:locationScope.value}));}catch{}
 }
 function wear(f){return f<.07?'Factory New':f<.15?'Minimal Wear':f<.38?'Field-Tested':f<.45?'Well-Worn':'Battle-Scarred';}
 function name(i){const s=skin(i);return s?`${i.souvenir?'Souvenir ':i.stattrak?'StatTrak™ ':''}${s.name} (${wear(i.float)})`:i.name||'Unknown skin';}
@@ -151,12 +148,73 @@ function missingPriceNames(inventory=scopedInventory()){
  const prices=activePrices();
  return [...new Set([...inventory.map(name),...(result?.missing??[])])].filter(marketName=>!Object.hasOwn(prices,marketName));
 }
+function inventoryCategory(item,finish,group){
+ switch(group){
+  case 'rarity':
+   return {key:rarityNames[finish?.rarity]?finish.rarity:rarityNames.length,label:rarityNames[finish?.rarity]??'Unknown rarity'};
+  case 'collection':
+   return {key:finish?.collection??'',label:finish?.collectionName??finish?.collection??'Unknown collection'};
+  case 'weapon': {
+   const [weapon,finishName]=(finish?.name??'').split(' | ',2);
+   const label=finishName?weapon:'Unknown weapon';
+   return {key:label,label};
+  }
+  case 'storage': {
+   const unit=item.storageUnit?String(item.storageUnit):'';
+   const label=unit.toLowerCase()==='main inventory'?`${unit} (storage unit)`:unit||'Main inventory';
+   return {key:itemLocation(item),label};
+  }
+  default:
+   return {key:'',label:''};
+ }
+}
+function compareInventoryValues(a,b,direction){
+ if(a===undefined||b===undefined)return Number(a===undefined)-Number(b===undefined);
+ return direction*(typeof a==='number'?a-b:inventoryCollator.compare(a,b));
+}
+function inventoryRow({item,name,float,price}){
+ const variant=item.souvenir?'<small>Souvenir</small>':'';
+ const storage=item.storageUnit?`<small>Stored · ${esc(item.storageUnit)}</small>`:'';
+ const floatSource=item.floatSource?`<small>${esc(item.floatSource)}</small>`:'';
+ return `<tr><td>${esc(name)}${variant}${storage}</td><td title="${float??''}">${float===undefined?'Missing':float.toFixed(6)}${floatSource}</td><td>${price===undefined?'Missing':money(price)}</td><td>${esc(item.assetId)}</td></tr>`;
+}
 function drawInventory(inventory){
  if(!$('#inventory-items').open)return;
- const q=$('#filter').value.toLowerCase();
+ const q=$('#filter').value.trim().toLowerCase();
  const prices=activePrices();
- const items=(inventory??scopedInventory()).filter(i=>(name(i)+' '+(skin(i)?.collectionName||'')+' '+(i.storageUnit||'')).toLowerCase().includes(q));
- $('#inventory-grid').innerHTML=items.length?`<table><thead><tr><th>Skin</th><th>Float</th><th>Price</th><th>Asset ID</th></tr></thead><tbody>${items.map(i=>{const quote=prices[name(i)];return `<tr><td>${esc(name(i))}${i.souvenir?'<small>Souvenir</small>':''}${i.storageUnit?`<small>Stored · ${esc(i.storageUnit)}</small>`:''}</td><td title="${Number.isFinite(i.float)?esc(i.float):''}">${Number.isFinite(i.float)?i.float.toFixed(6):'Missing'}${i.floatSource?`<small>${esc(i.floatSource)}</small>`:''}</td><td>${quote?money(quote.price):'Missing'}</td><td>${esc(i.assetId)}</td></tr>`;}).join('')}</tbody></table>`:`<p class="empty">${state.inventory.length?'No matching items.':'No inventory loaded.'}</p>`;
+ const group=inventoryGroup.value,sort=inventorySort.value;
+ const direction=inventoryDirection.value==='desc'?-1:1;
+ const groups=new Map();
+ let matches=0;
+ for(const item of inventory??scopedInventory()){
+  const finish=skin(item);
+  const marketName=name(item);
+  if(q&&!`${marketName} ${finish?.collectionName??''} ${rarityNames[finish?.rarity]??''} ${item.storageUnit||'Main inventory'}`.toLowerCase().includes(q))continue;
+  const category=inventoryCategory(item,finish,group);
+  if(!groups.has(category.key))groups.set(category.key,{...category,rows:[]});
+  const float=Number.isFinite(item.float)?item.float:undefined;
+  const quote=prices[marketName];
+  const price=Number.isFinite(quote?.price)?quote.price:undefined;
+  groups.get(category.key).rows.push({item,name:marketName,float,price});
+  matches++;
+ }
+ const matchCount=$('#inventory-match-count');
+ matchCount.hidden=!q;
+ const summary=q?`${matches.toLocaleString()} matching ${matches===1?'skin':'skins'}`:'';
+ if(matchCount.textContent!==summary)matchCount.textContent=summary;
+ const categories=[...groups.values()].sort((a,b)=>{
+  if(group==='rarity')return a.key-b.key;
+  if(group==='storage'&&(a.key==='main'||b.key==='main'))return a.key==='main'?-1:1;
+  return inventoryCollator.compare(a.label,b.label);
+ });
+ const bodies=categories.map(({key,label,rows})=>{
+  if(sort!=='inventory')rows.sort((a,b)=>compareInventoryValues(a[sort],b[sort],direction));
+  else if(direction<0)rows.reverse();
+  const rarity=group==='rarity'&&key<rarityNames.length?` data-rarity="${key}"`:'';
+  const heading=label?`<tr class="inventory-group-heading"${rarity}><th scope="rowgroup" colspan="4">${esc(label)} <small>${rows.length}</small></th></tr>`:'';
+  return `<tbody>${heading}${rows.map(inventoryRow).join('')}</tbody>`;
+ }).join('');
+ $('#inventory-grid').innerHTML=bodies?`<table><thead><tr><th scope="col">Skin</th><th scope="col">Float</th><th scope="col">Price</th><th scope="col">Asset ID</th></tr></thead>${bodies}</table>`:`<p class="empty">${state.inventory.length?'No matching items.':'No inventory loaded.'}</p>`;
 }
 function refresh(){
  const selected=scopedInventory();
@@ -336,7 +394,7 @@ $('#refresh-prices').onclick=async()=>{
   applied=true;persist();refresh();
   for(const marketName of pending){
    notice(`Steam prices · ${fetched} new · ${reused} reused · ${remainingText()}.`);
-   const query=new URLSearchParams({name:marketName,interval:priceInterval.value});
+   const query=new URLSearchParams({name:marketName});
    const hadQuote=Object.hasOwn(state.prices,marketName);
    try{state.prices[marketName]=await api('/api/price?'+query,{signal:controller.signal});fetched++;}
    catch(e){
@@ -354,7 +412,7 @@ $('#refresh-prices').onclick=async()=>{
    const delay=Number.isFinite(e.retryAfter)&&e.retryAfter>0?e.retryAfter:120;
    priceRetryAt=Date.now()+delay*1000;
    try{localStorage.setItem(priceRetryKey,String(priceRetryAt));}catch{}
-   problem=fetched?'Steam Market pricing paused after a rate limit.':'Steam Market pricing paused after a rate limit before the first new quote. The interval sets the gap between requests.';
+   problem=fetched?'Steam Market pricing paused after a rate limit.':'Steam Market pricing paused after a rate limit before the first new quote.';
   }else problem=controller.signal.aborted?'Price refresh stopped.':e.message;
  }
  finally{
@@ -403,11 +461,22 @@ priceSourceSelect.onchange=()=>{
  if(state.inventory.length)return run();
 };
 $('#filter').oninput=()=>drawInventory();
+let savedInventoryDisplay={};
+try{savedInventoryDisplay=JSON.parse(localStorage.getItem(inventoryDisplayKey))??{};}catch{}
+inventoryGroup.value=['none','rarity','collection','weapon','storage'].includes(savedInventoryDisplay.group)?savedInventoryDisplay.group:'rarity';
+inventorySort.value=['inventory','name','float','price'].includes(savedInventoryDisplay.sort)?savedInventoryDisplay.sort:'inventory';
+inventoryDirection.value=savedInventoryDisplay.direction==='desc'?'desc':'asc';
+for(const control of [inventoryGroup,inventorySort,inventoryDirection])control.onchange=()=>{
+ try{
+  localStorage.setItem(inventoryDisplayKey,JSON.stringify({group:inventoryGroup.value,sort:inventorySort.value,direction:inventoryDirection.value}));
+ }catch{}
+ drawInventory();
+};
 $('#inventory-items').ontoggle=()=>{
  if($('#inventory-items').open)drawInventory();
  else $('#inventory-grid').textContent='';
 };
-for(const control of [rarityScope,collectionScope,locationScope])control.onchange=()=>{
+for(const control of [rarityScope,locationScope])control.onchange=()=>{
  saveScope();result=null;refresh();
  if(state.inventory.length)return run();
 };

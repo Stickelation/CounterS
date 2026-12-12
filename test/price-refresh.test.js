@@ -29,7 +29,6 @@ test('price refresh retains the cooldown and quote progress across reloads',asyn
  const savedPrices=()=>JSON.parse(storage.get('counters-workspace')).prices;
  let limitedName=b;
  const requests=[];
- const pacing=[];
  const progress=[];
  const analyzed=[];
  const analyzedInventory=[];
@@ -84,7 +83,7 @@ test('price refresh retains the cooldown and quote progress across reloads',asyn
     const query=new URL(path,'http://127.0.0.1:3000').searchParams;
     const name=query.get('name');
     requests.push(name);
-    pacing.push(query.get('interval'));
+    assert.deepEqual([...query.keys()],['name']);
     progress.push(element('#notice').textContent);
     if(name===limitedName)return Response.json({error:'Steam rate limit reached.'},{status:429,headers:{'Retry-After':'137'}});
     return Response.json(quote);
@@ -106,15 +105,10 @@ test('price refresh retains the cooldown and quote progress across reloads',asyn
  assert.equal(first('#roi').textContent,'—');
  assert.match(first('#results').innerHTML,/Waiting for 1 price/);
  assert.doesNotMatch(first('#results').innerHTML,/View contract/);
- const interval=first('#price-interval');
- assert.equal(interval.value,'4');
- interval.value='5';
- interval.onchange();
 
  time+=60_000;
  const {element:resumed,tick}=await open();
  const button=resumed('#refresh-prices');
- assert.equal(resumed('#price-interval').value,'5');
  assert.equal(button.textContent,'Resume pricing in 1:17');
  const analysesBeforeResume=analyzed.length;
  await button.onclick();
@@ -145,11 +139,8 @@ test('price refresh retains the cooldown and quote progress across reloads',asyn
  assert.ok(!details.includes('/api/skin-image?id=b'));
  assert.ok(!details.includes(steamImage));
 
- resumed('#price-interval').value='3';
- resumed('#price-interval').onchange();
  await button.onclick();
  assert.deepEqual(requests,[output,b,b,a]);
- assert.deepEqual(pacing,['4','4','5','3']);
  assert.deepEqual(savedPrices(),{[a]:quote,[output]:quote,[b]:quote});
 
  time+=2*60*60_000;
@@ -179,8 +170,6 @@ test('price refresh retains the cooldown and quote progress across reloads',asyn
  assert.deepEqual(analyzedInventory.at(-1),['1','3']);
  scoped('#scope-rarity').value='2';
  await scoped('#scope-rarity').onchange();
- scoped('#scope-collection').value='test';
- await scoped('#scope-collection').onchange();
  assert.equal(scoped('#scope-count').textContent,'1 of 3 skins in scope');
  assert.match(scoped('#results').innerHTML,/Waiting for 2 prices/);
  await scoped('#refresh-prices').onclick();
@@ -208,7 +197,6 @@ test('price refresh retains the cooldown and quote progress across reloads',asyn
  await source.onchange();
  assert.equal(bulk('#refresh-prices').textContent,'Refresh CSROI estimates');
  assert.equal(bulk('#refresh-prices').disabled,false);
- assert.equal(bulk('#price-pace').hidden,true);
  assert.equal(bulk('#csroi-disclosure').hidden,false);
 
  const estimate={...quote,price:7,source:'csroi-estimate'};

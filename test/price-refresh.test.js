@@ -53,7 +53,6 @@ test('price refresh retains the cooldown and quote progress across reloads',asyn
    sessionStorage:{getItem:()=>null},
    async fetch(path,options){
     if(path==='/api/catalog')return Response.json(catalog);
-    if(path==='/steam-export.js')return new Response('');
     if(path==='/api/prices/cached'){
      const {names}=JSON.parse(options.body);
      cacheLookups.push(names);

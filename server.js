@@ -5,9 +5,8 @@ import {analyze,validateInventory,validateAnalysisQuotes} from './lib/tradeup.js
 import {createLowestListingProvider} from './lib/steam-prices.js';
 import {createCsroiPriceProvider} from './lib/csroi-prices.js';
 import {openSteamPriceCache} from './lib/steam-price-cache.js';
-import {createWeaponSkinLookup,importSteamFloats,importStorageUnits} from './lib/inventory-import.js';
+import {createWeaponSkinLookup,importSteamFloats} from './lib/inventory-import.js';
 import {createSteamInventoryProvider} from './lib/steam-inventory.js';
-import {createSteamSignIn} from './lib/steam-sign-in.js';
 import {createSteamSkinImageProvider} from './lib/steam-skin-images.js';
 const root=fileURLToPath(new URL('.',import.meta.url));
 const catalog=JSON.parse(await readFile(root+'data/catalog.json','utf8'));
@@ -16,7 +15,6 @@ async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(
 const send=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
 const quoteCache=await openSteamPriceCache(new URL('./data/.steam-price-cache.json',import.meta.url));
 const lowestListing=createLowestListingProvider({quoteCache});
-const steamSignIn=createSteamSignIn();
 const getInventory=createSteamInventoryProvider(catalog);
 const getSkinImage=createSteamSkinImageProvider(catalog);
 const skinForName=createWeaponSkinLookup(catalog);
@@ -43,8 +41,6 @@ const server=http.createServer(async(req,res)=>{
    'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
   return res.end(image.body);
  }
- if(req.method==='POST'&&url.pathname==='/api/import-steam-floats')return send(res,200,importSteamFloats(await body(req),catalog));
- if(req.method==='POST'&&url.pathname==='/api/import-storage-units')return send(res,200,importStorageUnits(await body(req),catalog));
  if(req.method==='POST'&&url.pathname==='/api/analyze'){
   const b=await body(req);const items=validateInventory(b.inventory,catalog);const quotes=validateAnalysisQuotes(b);
   if(!['normalized','legacy'].includes(b.floatRule))throw Error('Choose a supported float rule.');
@@ -64,24 +60,13 @@ const server=http.createServer(async(req,res)=>{
   const names=supportedPriceNames((await body(req)).names);
   return send(res,200,await csroiPrices(names));
  }
- if(req.method==='POST'&&['/api/steam/sign-in','/api/steam/result'].includes(url.pathname)){
-  if(req.headers.origin!==origin)return send(res,403,{error:'Start Steam sign-in from the CounterS page.'});
-  if(url.pathname==='/api/steam/sign-in')return send(res,200,steamSignIn.start(origin));
-  const result=steamSignIn.finish((await body(req))?.state,origin);
-  return send(res,result.error?400:200,result);
- }
- if(req.method==='GET'&&url.pathname==='/api/steam/callback'){
-  await steamSignIn.callback(url,origin);
-  res.writeHead(303,{'Location':'/?steam-return=1','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
-  return res.end();
- }
  if(req.method==='GET'&&url.pathname==='/api/inventory'){
   const snapshot=await getInventory(url.searchParams.get('steamId'));
   if(url.searchParams.get('format')==='workspace')return send(res,200,importSteamFloats(snapshot,catalog,{publicInventory:true}));
   const items=snapshot.inventory.map(({assetId,market_hash_name:name,float})=>{
    return {assetId,skinId:skinForName(name).id,name,float,stattrak:name.startsWith('StatTrak™ '),souvenir:name.startsWith('Souvenir ')};
   });
-  return send(res,200,{items,note:'Supported weapon skins only. Use Send to CounterS for missing exact floats.'});
+  return send(res,200,{items,note:'Supported weapon skins only. Only exact floats are included.'});
  }
  if(req.method==='GET'&&url.pathname==='/api/price'){
   const name=url.searchParams.get('name');
@@ -89,7 +74,7 @@ const server=http.createServer(async(req,res)=>{
   return send(res,200,await lowestListing(name));
  }
  if(req.method!=='GET')return send(res,405,{error:'Method not allowed.'});
- const files={'/':'index.template.html','/app.js':'app.js','/style.css':'style.css','/steam-export.js':'steam-export.js'};
+ const files={'/':'index.template.html','/app.js':'app.js','/style.css':'style.css'};
  if(!files[url.pathname])return send(res,404,{error:'Not found.'});
  res.setHeader('Cache-Control','no-cache');
  const file=files[url.pathname];res.writeHead(200,{'Content-Type':file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"});res.end(await readFile(root+'public/'+file));

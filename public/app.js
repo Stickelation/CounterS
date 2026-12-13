@@ -3,8 +3,6 @@ const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).for
 const pct=n=>`${n>=0?'+':''}${(n*100).toFixed(2)}%`;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const standalone=typeof globalThis.CounterSOfflineApi==='function';
-const steamReturn=!standalone&&new URLSearchParams(location.search).get('steam-return')==='1';
-const capturePrefix='#steam-capture=';
 const reusablePriceAge=60*60_000;
 const resumablePriceAge=24*reusablePriceAge;
 const priceRetryKey='counters-price-retry-at';
@@ -18,37 +16,30 @@ const inventoryCollator=new Intl.Collator('en',{numeric:true,sensitivity:'base'}
 const rarityNames=['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified','Covert'];
 const rarityScope=$('#scope-rarity'),locationScope=$('#scope-location');
 const inventoryGroup=$('#inventory-group'),inventorySort=$('#inventory-sort'),inventoryDirection=$('#inventory-direction');
-let capturePayload=!standalone&&location.hash.startsWith(capturePrefix)?location.hash.slice(capturePrefix.length):null;
-if(steamReturn||capturePayload!==null)history.replaceState(null,'',location.pathname);
 let skinsById=new Map(),state={inventory:[],prices:{},csroiPrices:{}},result=null,priceRefresh=null;
 let priceSource='steam';
-let inventoryBusy=true,analyzing=false,linkedSteamId=null,pendingCapture=null;
+let inventoryBusy=true,analyzing=false;
 let priceRetryAt=0,priceRetryTimer;
 try{statTrakControl.checked=localStorage.getItem(statTrakSettingKey)==='true';}catch{}
 if(standalone){
  $('#refresh-prices').textContent='Prices (server required)';
  $('#refresh-prices').title='Open the running CounterS app to fetch prices. Import price quotes to calculate ROI in this preview.';
- $('#steam-actions').hidden=true;
- $('#steam-help').textContent='Open the running CounterS app to sign in or load an inventory from Steam.';
- $('#steam-id-setup').hidden=true;
- $('#capture-instructions').textContent='Download the capture file and import it with Import inventory file.';
+ $('#steam-id-form').hidden=true;
 }else{
  try{
   const retryAt=Number(localStorage.getItem(priceRetryKey));
   if(Number.isFinite(retryAt)&&retryAt>0)priceRetryAt=retryAt;
  }catch{}
- const badge=$('#steam-badge');
- badge.onload=()=>{badge.hidden=false;$('#steam-sign-in-label').hidden=true;};
- badge.src='/api/skin-image?id=sign-in-badge';
 }
 function updateControls(){
  const busy=inventoryBusy||analyzing||Boolean(priceRefresh);
- for(const selector of ['#analyze','#import','#import-storage','#float-rule','#clear','#steam-accept'])$(selector).disabled=busy;
+ for(const selector of ['#analyze','#manual-add','#manual-name','#manual-float','#manual-stattrak','#float-rule','#clear'])$(selector).disabled=busy;
  for(const control of [rarityScope,locationScope])control.disabled=busy;
+ if(standalone)$('#import').disabled=busy;
  statTrakControl.disabled=busy;
  priceSourceSelect.value=priceSource;
  priceSourceSelect.disabled=busy;
- for(const selector of ['#steam-sign-in','#steam-reload','#steam-id','#connect'])$(selector).disabled=standalone||busy;
+ for(const selector of ['#steam-id','#connect'])$(selector).disabled=standalone||busy;
  updatePriceControl();
 }
 function updatePriceControl(){
@@ -502,97 +493,48 @@ for(const control of [rarityScope,locationScope])control.onchange=()=>{
  if(state.inventory.length)return run();
 };
 $('#float-rule').onchange=()=>{result=null;refresh();notice('Float rule changed. Calculate ROI again.');};
-$('#import').onchange=e=>{
- const f=e.target.files[0];e.target.value='';if(!f)return;
+if(standalone)$('#import').onchange=e=>{
+ const file=e.target.files[0];
+ e.target.value='';
+ if(!file)return;
  return changeInventory(async()=>{
-  if(f.size>2_000_000)throw Error('Import is limited to 2 MB.');
-  const data=JSON.parse(await f.text());
-  await applyWorkspace(data?.format==='counters-steam-floats-v1'?await post('/api/import-steam-floats',data):data);
+  if(file.size>2_000_000)throw Error('Import is limited to 2 MB.');
+  await applyWorkspace(JSON.parse(await file.text()));
  });
 };
-$('#import-storage').onchange=e=>{
- const file=e.target.files[0];e.target.value='';if(!file)return;
+$('#manual-form').onsubmit=e=>{
+ e.preventDefault();
  return changeInventory(async()=>{
-  if(file.size>2_000_000)throw Error('Storage import is limited to 2 MB.');
-  const content=await file.text();
-  let payload={csv:content};
-  if(/\.json$/i.test(file.name)){
-   try{payload=JSON.parse(content.replace(/^\uFEFF/,''));}catch{throw Error('Invalid storage inventory JSON.');}
-  }
-  const {inventory,report}=await post('/api/import-storage-units',payload);
-  const existing=new Set(state.inventory.map(item=>String(item.assetId)));
-  const added=inventory.filter(item=>!existing.has(item.assetId));
-  if(added.length)await applyWorkspace({...state,inventory:[...state.inventory,...added]},{useMarketCache:true});
-  const skipped=report.unsupported+report.missingFloat+report.invalidFloat;
-  notice(`Added ${added.length} storage ${added.length===1?'skin':'skins'} · ${inventory.length-added.length} already in inventory · ${skipped} unsupported or missing valid floats.`);
+  const text=$('#manual-name').value.trim().toLowerCase();
+  const finish=[...skinsById.values()].find(s=>s.name.toLowerCase()===text);
+  if(!finish)throw Error('Choose a skin from the catalog.');
+  const raw=$('#manual-float').value.trim();
+  const float=Number(raw);
+  if(!raw||!Number.isFinite(float)||float<finish.min||float>finish.max)
+   throw Error('Float must be between '+finish.min+' and '+finish.max+'.');
+  const stattrak=$('#manual-stattrak').checked;
+  if(stattrak&&!finish.stattrak)throw Error('This skin does not support StatTrak.');
+  const item={assetId:'manual-'+crypto.randomUUID(),skinId:finish.id,float,stattrak, floatSource:'manual'};
+  await applyWorkspace({...state,inventory:[...state.inventory,item]});
+  $('#manual-float').value='';
+  notice('Added '+name(item)+'.');
  });
 };
-function showBookmarkAddress(){const field=$('#exporter-code-text');field.hidden=false;field.focus();field.select();}
-$('#exporter-code').onclick=()=>{showBookmarkAddress();$('#exporter-status').textContent="Copy the selected address into a bookmark's URL field.";};
-$('#copy-bookmark').onclick=async()=>{
- const address=$('#exporter-code-text').value;
- if(!address){$('#exporter-status').textContent='Exporter address is not loaded. Reload this page and try again.';return;}
- try{await navigator.clipboard.writeText(address);$('#exporter-status').textContent="Copied. Paste into a bookmark’s URL field, then click the saved bookmark on your Steam inventory.";}
- catch{showBookmarkAddress();$('#exporter-status').textContent="Clipboard access is unavailable. Copy the selected address with Ctrl+C (Cmd+C on Mac), then paste into the bookmark's URL field.";}
-};
-async function prepareExporter(){
- try{
-  let source=globalThis.CounterSExporterSource;
-  if(typeof source!=='string'){
-   const response=await fetch('/steam-export.js');if(!response.ok)throw Error('Could not load the capture bookmark.');source=await response.text();
-  }
-  const destination=standalone?null:location.origin+'/';
-  const bookmark='javascript:'+encodeURIComponent(`${source.trim()}(${JSON.stringify(destination)});`);
-  $('#csfloat-bookmark').href=bookmark;$('#exporter-code-text').value=bookmark;$('#copy-bookmark').disabled=false;
-  $('#csfloat-bookmark').onclick=e=>{e.preventDefault();$('#exporter-status').textContent='Save this link on your bookmarks bar first, then click the saved bookmark from your Steam inventory.';};
- }
- catch(e){$('#exporter-status').textContent=e.message;}
-}
-prepareExporter();
 $('#export').onclick=()=>{const data={...workspaceData(),requiredPriceNames:missingPriceNames()};const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='counters-workspace.json';a.click();URL.revokeObjectURL(url);};
 async function loadPublicInventory(steamId){
  notice('Loading weapon skins from your public Steam inventory…');
- try{
-  const next=await api('/api/inventory?'+new URLSearchParams({steamId,format:'workspace'}));
-  const primaryIds=new Set(next.inventory.map(item=>item.assetId));
-  const stored=state.inventory.filter(item=>item.storageUnit&&!primaryIds.has(String(item.assetId)));
-  await applyWorkspace({...next,inventory:[...next.inventory,...stored]},{useMarketCache:true});
-  if(next.report.missingFloat||next.report.invalidFloat)$('#csfloat-setup').open=true;
- }catch(e){
-  if(e.status===403||e.status===400)$('#csfloat-setup').open=true;
-  throw e;
- }
+ const next=await api('/api/inventory?'+new URLSearchParams({steamId,format:'workspace'}));
+ const primaryIds=new Set(next.inventory.map(item=>item.assetId));
+ const stored=state.inventory.filter(item=>item.storageUnit&&!primaryIds.has(String(item.assetId)));
+ await applyWorkspace({...next,inventory:[...next.inventory,...stored]},{useMarketCache:true});
 }
-$('#steam-sign-in').onclick=()=>changeInventory(async()=>{
- const signIn=await post('/api/steam/sign-in',{});
- const url=new URL(signIn.url);
- if(url.origin!=='https://steamcommunity.com'||url.pathname!=='/openid/login')throw Error('Invalid Steam sign-in address.');
- sessionStorage.setItem('counters-steam-flow',signIn.state);
- location.assign(url.href);
-});
-$('#steam-reload').onclick=()=>changeInventory(()=>loadPublicInventory(linkedSteamId));
 $('#steam-id-form').onsubmit=e=>{
  e.preventDefault();return changeInventory(()=>loadPublicInventory($('#steam-id').value.trim()));
 };
-function dismissCapture(){pendingCapture=null;$('#steam-review').hidden=true;}
-$('#steam-cancel').onclick=dismissCapture;
-$('#steam-accept').onclick=()=>changeInventory(async()=>{
- if(!pendingCapture)return;
- await applyWorkspace(pendingCapture);
- dismissCapture();
-});
-async function reviewCapture(payload){
- if(payload.length>500_000)throw Error('Steam capture is too large. Capture fewer pages or import the capture file.');
- let data;
- try{data=JSON.parse(decodeURIComponent(payload));}catch{throw Error('Steam capture could not be read. Run the capture bookmark again.');}
- pendingCapture=await post('/api/import-steam-floats',data);
- const {imported,unsupported,missingFloat,invalidFloat}=pendingCapture.report;
- $('#steam-review-summary').textContent=`${imported} ${imported===1?'skin':'skins'} ready. Skipped ${unsupported} unsupported, ${missingFloat} without floats, and ${invalidFloat} with invalid floats. Replacing the inventory also clears its prices.`;
- $('#steam-review').hidden=false;
-}
 $('#clear').onclick=()=>{rememberMarketQuotes();state={inventory:[],prices:{},csroiPrices:{}};result=null;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
 try{
  skinsById=new Map((await api('/api/catalog')).map(s=>[s.id,s]));
+ $('#manual-options').innerHTML=[...skinsById.values()].map(s=>'<option value="'+esc(s.name)+'"></option>').join('');
  let saved=null;
  try{saved=localStorage.getItem('counters-workspace');}catch{notice('Session only. Export inventory to save.');}
  if(saved){
@@ -610,27 +552,8 @@ try{
    result=state.inventory.length?(selected===state.inventory?analysis:await analyzeWorkspace({...state,inventory:selected})):null;
    if(cleaned!==parsed)persist();
   }
-  catch{notice('Saved data could not be restored. Import a JSON file.',true);}
+  catch{notice('Saved inventory could not be restored.',true);}
  }
  refresh();if(result)announceResults();
- if(!standalone){
-  try{linkedSteamId=sessionStorage.getItem('counters-steam-id');}catch{}
-  $('#steam-reload').hidden=!/^\d{17}$/.test(linkedSteamId??'');
-  if(steamReturn){
-   try{
-    const state=sessionStorage.getItem('counters-steam-flow');
-    sessionStorage.removeItem('counters-steam-flow');
-    const {steamId}=await post('/api/steam/result',{state});
-    linkedSteamId=steamId;
-    sessionStorage.setItem('counters-steam-id',steamId);
-    $('#steam-reload').hidden=false;
-    await loadPublicInventory(steamId);
-   }catch(e){notice(e.message,true);}
-  }
-  if(capturePayload!==null){
-   try{await reviewCapture(capturePayload);}catch(e){notice(e.message,true);}
-   finally{capturePayload=null;}
-  }
- }
 }catch(e){notice('Could not load skin catalog: '+e.message,true);}
 finally{inventoryBusy=false;updateControls();}

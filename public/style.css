@@ -79,29 +79,7 @@
   .contract-metric strong { font-size: 14px; }
 }
 
-.steam-sign-in {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 148px;
-  min-height: 46px;
-  padding: 0 14px;
-  border: 1px solid #50749b;
-  border-radius: 6px;
-  background: #203b59;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.steam-sign-in:hover:not(:disabled) {
-  border-color: #8db9e2;
-  background: #2a4b6d;
-}
-
-.steam-sign-in img {
-  display: block;
-}
+#manual-form input:not([type="checkbox"]) { min-width: 0; max-width: 100%; }
 .price-source {
   display: inline-flex;
   align-items: center;

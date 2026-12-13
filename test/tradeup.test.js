@@ -58,24 +58,28 @@ test('a group over the previous limit can be searched exhaustively',()=>{
  assert.equal(r.truncated,false);
  assert.equal(r.best.length,10);
 });
-test('a million-contract search samples late assets and can reserve its budget for standard items',()=>{
+test('a bounded search covers late assets and can reserve its budget for standard items',()=>{
  const large=Array.from({length:200},(_,n)=>({...items[0],assetId:String(n),float:n===199?.2:.1}));
  const small=items.map((item,n)=>({...item,skinId:'a',assetId:`stat-${n}`,stattrak:true}));
  const allQuotes={...quotes,'a (Field-Tested)':quote(.25),'StatTrak™ a (Minimal Wear)':quote(1),
   'StatTrak™ a1 (Minimal Wear)':quote(100),'StatTrak™ a2 (Minimal Wear)':quote(100)};
- const r=analyze([...large,...small],catalog,allQuotes);
- assert.equal(r.checked,1_000_000);
- assert.equal(r.truncated,true);
+ const limit=10_000;
+ const standardTotal=22_451_004_309_013_280n;
+ const r=analyze([...large,...small],catalog,allQuotes,{limit});
+ assert.equal(r.limit,limit);
+ assert.equal(r.totalCombinations,(standardTotal+1n).toString());
+ assert.ok(r.checked<=limit);
  assert.equal(r.incomplete,0);
  assert.equal(r.best.length,10);
  assert.equal(r.eligible,large.length+small.length);
  assert.ok(r.best[0].inputs.every(item=>item.stattrak));
- assert.ok(r.best[1].inputs.some(item=>item.assetId==='199'));
+ assert.ok(r.best.slice(1).some(contract=>contract.inputs.some(item=>item.assetId==='199')));
  assert.equal(new Set(r.best.map(c=>c.inputs.map(i=>i.assetId).join(','))).size,10);
 
- const standard=analyze([...large,...small],catalog,allQuotes,{disableStatTrak:true});
- assert.equal(standard.checked,1_000_000);
- assert.equal(standard.truncated,true);
+ const standard=analyze([...large,...small],catalog,allQuotes,{limit,disableStatTrak:true});
+ assert.equal(standard.limit,limit);
+ assert.equal(standard.totalCombinations,standardTotal.toString());
+ assert.ok(standard.checked<=limit);
  assert.equal(standard.incomplete,0);
  assert.equal(standard.eligible,large.length);
  assert.equal(standard.best.length,10);

@@ -234,7 +234,9 @@ function refresh(){
  const missing=missingPriceNames(selected);
  $('#roi').textContent=!priceRefresh&&!missing.length&&result?.best.length?pct(result.best[0].grossRoi):'—';
  $('#checked').textContent=result?result.checked.toLocaleString():'—';
- $('#search-label').textContent=result?(result.truncated?'Partial search':'Exhaustive search'):'10 items per contract';
+ const label=$('#search-label');
+ label.textContent=!result?.checked?'10 items per contract':priceRefresh||missing.length?'Awaiting prices':
+  result.truncated?'Sampled rankings':BigInt(result.pruned??0)>0n?'Exact rankings · bounded search':'Exact rankings · exhaustive search';
  drawInventory(selected);drawResults(missing);
 }
 function drawResults(missing){
@@ -248,7 +250,12 @@ function drawResults(missing){
   $('#results').innerHTML=`<p class="warning">Waiting for ${missing.length} ${missing.length===1?'price':'prices'} before ranking contracts. Refresh ${source} or export the missing price names.</p>`;
   return;
  }
- const warning=result.truncated?`<p class="warning">Checked ${result.checked.toLocaleString()} sampled combinations across eligible groups. Some combinations were skipped.</p>`:'';
+ const pruned=BigInt(result.pruned??0);
+ const total=BigInt(result.totalCombinations??result.checked);
+ const skipped=pruned>0n?` Ruled out ${pruned.toLocaleString()} that could not improve the rankings.`:'';
+ const warning=result.truncated
+  ?`<p class="warning">Scored ${result.checked.toLocaleString()} of ${total.toLocaleString()} combinations.${skipped} Unchecked combinations may rank higher.</p>`
+  :skipped?`<p>${skipped}</p>`:'';
  $('#results').innerHTML=warning+(result.best.length?result.best.map((c,n)=>{const names=[...new Set(c.inputs.map(i=>skin(i).collectionName.replace(/^The /,'')))];return `<article class="contract-card"><span class="rank">${String(n+1).padStart(2,'0')}</span><div class="contract-info"><strong>${esc(names.join(' + '))}</strong><p>${esc(['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified'][skin(c.inputs[0]).rarity])} → next tier · ${c.inputs[0].stattrak?'StatTrak':'Standard'} · ${c.outcomes.length} possible outputs</p></div><div class="contract-metrics"><div class="contract-metric"><small>INPUT VALUE</small><strong>${money(c.cost)}</strong></div><div class="contract-metric"><small>EXPECTED OUTPUT</small><strong>${money(c.expected)}</strong></div><div class="contract-metric roi"><small>GROSS ROI</small><strong class="${c.grossRoi<0?'negative':''}">${pct(c.grossRoi)}</strong></div></div><button class="secondary inspect" data-index="${n}">View contract</button></article>`;}).join(''):`<div class="empty"><p>${result.checked?'Missing prices. Refresh Steam prices to calculate ROI.':'Requires 10 skins of the same rarity and StatTrak status, with floats.'}</p></div>`);
  document.querySelectorAll('.inspect').forEach(b=>b.onclick=()=>details(result.best[Number(b.dataset.index)]));
 }
@@ -348,7 +355,7 @@ $('#refresh-prices').onclick=async()=>{
  try{localStorage.removeItem(priceRetryKey);}catch{}
  const previousPrices=state.prices;
  let marketCache;
- let fetched=0,missing=0,reused=0,retained=0,inventoryRemaining=0,outputRemaining=0,problem='',applied=false,truncated=false;
+ let fetched=0,missing=0,reused=0,retained=0,inventoryRemaining=0,outputRemaining=0,problem='',applied=false;
  const remainingText=()=>{
   const inventory=inventoryRemaining===1?'inventory skin quote':'inventory skin quotes';
   const outputs=outputRemaining===1?'trade-up output quote':'trade-up output quotes';
@@ -358,7 +365,6 @@ $('#refresh-prices').onclick=async()=>{
   notice('Finding input and output prices…');
   // The last analysis already knows every quote required for this inventory and float rule.
   const plan=result?.requiredPriceNames?result:await analyzeWorkspace({inventory:selected,prices:{}},controller.signal);
-  truncated=plan.truncated;
   // Price the names needed for the first evaluated contracts before other holdings.
   const inventoryNames=new Set(selected.map(name));
   const names=[...new Set([...(plan.requiredPriceNames??plan.missing),...inventoryNames])];
@@ -436,7 +442,7 @@ $('#refresh-prices').onclick=async()=>{
   }
   const remaining=inventoryRemaining||outputRemaining;
   const summary=applied?`${fetched} new · ${reused} reused${retained?` · ${retained} previous quotes kept`:''}${missing?` · ${missing} unavailable`:''}${remaining?` · ${remainingText()}`:''}.`:'Previous prices retained.';
-  notice([summary,problem,truncated?'Partial contract search.':''].filter(Boolean).join(' '),!!problem);
+  notice([summary,problem,result?.truncated?'Partial contract search.':''].filter(Boolean).join(' '),!!problem);
   priceRefresh=null;updateControls();refresh();
  }
 };

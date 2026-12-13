@@ -21,6 +21,10 @@ Apply these requirements to every CounterS development task.
 
 The authorized non-Steam pricing request is a credential-free server-side GET to `https://csroi.com/pricing.json`. Keep the URL fixed, reject redirects, and do not send inventory or query data to this endpoint.
 
+## Feature development
+
+Review `README.md` for every feature. Update affected instructions, examples, limits and verification steps in the same feature branch. The feature agent may proactively improve related functionality within the project's security requirements and should explain any additional behavior changes in the pull request.
+
 ## Release workflow
 
 Assign a dedicated Git release agent to coordinate directly with feature agents and Tester. Use a descriptive `feature/<short-name>` branch for each feature. Feature agents report completed changes to the release agent. Tester reports the exact revision or working tree tested, test results and any blockers directly to the release agent.

@@ -21,6 +21,23 @@ test('missing one possible output quote excludes the entire contract',()=>{
 test('exhaustive search enumerates each physical combination once',()=>{
  const r=analyze([...items,{...items[0],assetId:'extra'}],catalog,quotes);assert.equal(r.checked,11);assert.equal(r.truncated,false);assert.equal(r.best.length,10);assert.ok(r.best.every((c,n,a)=>!n||a[n-1].grossRoi>=c.grossRoi));
 });
+test('optimized scoring and quote planning match individual contracts across wear bands',()=>{
+ const skins=[skin('a','A',2,.03,.8),skin('b','B',2,.08,.5),skin('a1','A',3,.02,.7),skin('b1','B',3,.06,.7)];
+ const pool=Array.from({length:12},(_,n)=>({assetId:String(n),skinId:n%2?'a':'b',float:.08+n/40,stattrak:true}));
+ const combinations=[];
+ for(let first=10;first>=0;first--)for(let second=11;second>first;second--)combinations.push(pool.filter((_,n)=>n!==first&&n!==second));
+ for(const floatRule of ['normalized','legacy']){
+  const options={floatRule,fee:0};
+  const draft=analyze(pool,skins,{},options);
+  assert.deepEqual(new Set(draft.requiredPriceNames),new Set(combinations.flatMap(items=>contract(items,skins,{},options).missing)));
+  const fullQuotes=Object.fromEntries(draft.requiredPriceNames.map((name,n)=>[name,quote(n+1)]));
+  const ranked=combinations.map(items=>contract(items,skins,fullQuotes,options)).sort((a,b)=>b.grossRoi-a.grossRoi);
+  const result=analyze(pool,skins,fullQuotes,options);
+  assert.deepEqual(result.best,ranked.slice(0,10));
+  assert.deepEqual(result.requiredPriceNames,draft.requiredPriceNames);
+  assert.deepEqual(result.missing,[]);
+ }
+});
 test('StatTrak, rarity, and Souvenir cannot be mixed',()=>{
  assert.throws(()=>contract(items.map((i,n)=>({...i,stattrak:n===0})),catalog,quotes));
  assert.equal(analyze(items.map(i=>({...i,souvenir:true})),catalog,quotes).checked,0);

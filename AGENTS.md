@@ -19,6 +19,12 @@ Apply these requirements to every CounterS development task.
 - Review staged changes for secrets before every commit.
 - Report suspected security issues without revealing sensitive values.
 
+The authorized non-Steam pricing request is a credential-free server-side GET to `https://csroi.com/pricing.json`. Keep the URL fixed, reject redirects, and do not send inventory or query data to this endpoint.
+
+Keep substantial changes on a dedicated Git branch. Get explicit approval before pushing to GitHub.
+
+Assign a dedicated subagent named Tester to independently check new features. Have Tester give the implementing agent a reproducible case for each failure and rerun it after the fix.
+
 ## Local startup on Windows
 
 The active local checkout is `C:\Projects\CounterS`. Check the project path before editing or starting the server. If Codex opens `C:\Users\Justin\Desktop\Codex\CounterS`, switch the project folder to the active checkout so changes reach the running app.
@@ -43,9 +49,13 @@ In a second terminal, check the server with `curl.exe --noproxy '*' --fail-with-
 
 Use **Sign in with Steam** from the local app. Let the account owner complete the Steam sign-in on Steam. A successful callback loads supported weapon skins with exact floats from the public CS2 inventory. The server filters each page against the catalog before reading wear. If Steam rate-limits inventory loading, wait for the retry duration shown in the app. Use **Capture private inventory or missing floats** and **Send to CounterS** to review a Steam-tab capture before replacing the workspace. Use a disposable workspace or export the existing one before testing imports.
 
+Use **Add storage unit items** with a per-asset CSV or JSON file that contains Steam asset IDs, market names, and exact floats. Storage imports append to the workspace, preserve existing quotes, and skip duplicates. Test with an inventory-only fixture. See `README.md` for the required columns and accepted formats.
+
 ## Verify Steam pricing
 
-Load a public Steam inventory or import an inventory file. In the running app, click **Refresh Steam prices** and wait for the refresh to finish. Check for a positive quote count, **USD · Steam lowest listings**, and recalculated results when the required quotes are available. Export the current workspace before loading a different inventory for testing.
+Load a public Steam inventory or import an inventory file. In the running app, click **Refresh Steam prices** and wait for the refresh to finish. Use **Steam request interval** to choose a gap of three, four, or five seconds between uncached requests. Check for a positive quote count, **USD · Steam lowest listings**, and recalculated results when the required quotes are available. Export the current workspace before loading a different inventory for testing.
+
+Use **Rarity**, **Collection**, and **Location** to limit a pricing and ranking run to a selected subset. `lib/steam-price-cache.js` manages the ignored `data/.steam-price-cache.json` cache shared by local browsers. It contains public Steam listings with their original timestamps and is loaded at server startup.
 
 For a single API check, use a full Steam market name with its wear tier.
 
@@ -53,11 +63,15 @@ For a single API check, use a full Steam market name with its wear tier.
 curl.exe --noproxy '*' --fail-with-body --get 'http://127.0.0.1:3000/api/price' --data-urlencode 'name=AK-47 | Uncharted (Factory New)'
 ```
 
-A successful quote includes a positive `price`, `currency: "USD"`, `source: "steam-lowest-listing"`, and a fetch timestamp. The server needs outbound HTTPS to `steamcommunity.com`. A `404` can mean an item has no listing. For a `502`, check Steam reachability and proxy settings. After a `429`, wait for the retry duration reported by CounterS, then refresh to continue with the remaining prices. The provider caches results for five minutes, starts at four seconds between uncached requests, and slows down after rate limits. The browser reuses Steam quotes less than an hour old. Rankings require all inventory and evaluated output quotes. Use the running server for a live check because the pricing tests mock Steam and the standalone HTML disables live requests.
+A successful quote includes a positive `price`, `currency: "USD"`, `source: "steam-lowest-listing"`, and a fetch timestamp. The server needs outbound HTTPS to `steamcommunity.com`. A `404` can mean an item has no listing. For a `502`, check Steam reachability and proxy settings. After a `429`, wait for the countdown, then click **Resume Steam prices**. The countdown survives page reloads. The provider caches results for five minutes, starts at four seconds between uncached requests, and slows down after rate limits. If Steam gives no usable retry time, the fallback starts at two minutes and doubles after consecutive `429`s up to 15 minutes. The browser reuses saved Steam quotes for up to 24 hours while filling missing quotes and for one hour when refreshing a fully priced workspace. Rankings require all inventory and evaluated output quotes. Use the running server for a live check because the pricing tests mock Steam and the standalone HTML disables live requests.
+
+To test the alternative, choose **CSROI estimates (bulk)** under **Price source**, then click **Refresh CSROI estimates**. Confirm the visible CSROI.com credit, download time, and quote coverage. These USD snapshot estimates may use recent sales. The download timestamp records when CounterS received the file. Individual market observation times are unavailable. The server keeps the snapshot in memory for 15 minutes. Confirm that switching back restores the original Steam quotes and any active cooldown. Standalone HTML can use exported estimates without fetching the snapshot.
 
 ## Code and validation
 
 - `server.js` serves the page and local API. `lib/steam-prices.js` handles Steam requests, scheduling, and caching.
+- `lib/csroi-prices.js` downloads, validates, and briefly caches CSROI snapshots. Keep `csroi-estimate` quotes separate from Steam quotes in storage, analysis, and exports.
+- `lib/steam-skin-images.js` serves the approved Steam CDN images through the loopback server. Contract thumbnails load when details open and reuse the browser's HTTP cache.
 - `lib/steam-sign-in.js` verifies Steam OpenID responses. `lib/steam-inventory.js` loads public inventories and matches exact wear by asset ID.
 - `lib/tradeup.js` calculates eligibility, outcomes, and ROI. `lib/inventory-import.js` validates CSFloat captures. `data/catalog.json` contains the bundled skin catalog.
 - Edit the served UI in `public/index.template.html`, `public/style.css`, and `public/app.js`. The Steam bookmarklet source is `public/steam-export.js`.

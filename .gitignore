@@ -10,3 +10,5 @@ credentials.json
 secrets.json
 *.log
 coverage/
+/data/.steam-price-cache.json
+/data/.steam-price-cache.json.*.tmp

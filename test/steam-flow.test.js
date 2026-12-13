@@ -11,7 +11,8 @@ const namespace = 'http://specs.openid.net/auth/2.0';
 const steamId = '76561198000000000';
 const fixtureAsset = {appid: 730, contextid: '2', assetid: '250', classid: '81', instanceid: '5'};
 const fixtureName = 'AK-47 | Uncharted (Factory New)';
-const badgeUrl = 'https://shared.akamai.steamstatic.com/community_assets/images/steamworks_docs/english/sits_large_noborder.png';
+const badgeUrl = '/api/skin-image?id=sign-in-badge';
+const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const [app, exporter] = await Promise.all(['app.js', 'steam-export.js'].map(name => readFile(new URL(`../public/${name}`, import.meta.url), 'utf8')));
 
 function storage() {
@@ -36,6 +37,12 @@ test('the server and browser import a signed-in inventory, then review a Steam-t
       return new Response(`ns:${namespace}\nis_valid:true\n`);
     }
     const target = new URL(url);
+    if (target.hostname === 'community.akamai.steamstatic.com' || target.hostname === 'shared.akamai.steamstatic.com') {
+      assert.match(target.pathname, /^(?:\/economy\/image\/[A-Za-z0-9_-]+|\/community_assets\/images\/steamworks_docs\/english\/sits_large_noborder\.png)$/);
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      return new Response(png, {headers: {'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=900'}});
+    }
     assert.equal(target.origin, 'https://steamcommunity.com');
     assert.equal(target.pathname, `/inventory/${steamId}/730/2`);
     if (privateInventory) return new Response(null, {status: 403});
@@ -74,8 +81,21 @@ test('the server and browser import a signed-in inventory, then review a Steam-t
   const page = await request('/');
   assert.equal(page.headers.get('cache-control'), 'no-cache');
   assert.equal((await request('/app.js')).headers.get('cache-control'), 'no-cache');
-  assert.ok(page.headers.get('content-security-policy').includes(badgeUrl));
-  assert.match(await page.text(), /aria-label="Sign in with Steam"/);
+  assert.match(page.headers.get('content-security-policy'), /(?:^|; )img-src 'self'(?:;|$)/);
+  const [firstSkin] = await (await request('/api/catalog')).json();
+  const skinUrl = `/api/skin-image?id=${encodeURIComponent(firstSkin.id)}`;
+  assert.equal((await request(skinUrl, {}, {'sec-fetch-site': 'cross-site'})).status, 403);
+  assert.equal((await request('/api/skin-image?id=unknown')).status, 404);
+  for (const imageUrl of [skinUrl, badgeUrl]) {
+    const image = await request(imageUrl, {}, {'sec-fetch-site': 'same-origin'});
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get('content-type'), 'image/png');
+    assert.equal(image.headers.get('cache-control'), 'public, max-age=900');
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+  }
+  const markup = await page.text();
+  assert.match(markup, /aria-label="Sign in with Steam"/);
+  assert.match(markup, /<details id="inventory-items" class="setup">\s*<summary>Inventory items<\/summary>/);
   const localStorage = storage();
   const workspace = () => JSON.parse(localStorage.getItem('counters-workspace'));
   const sessionStorage = storage();
@@ -107,6 +127,9 @@ test('the server and browser import a signed-in inventory, then review a Steam-t
   localStorage.setItem('counters-workspace', JSON.stringify({inventory: [demoAsset], prices}));
   const firstApp = await openApp(origin);
   assert.deepEqual(workspace(), {inventory: [], prices: {}});
+  assert.equal(firstApp.element('#inventory-grid').innerHTML, undefined);
+  firstApp.element('#inventory-items').open = true;
+  firstApp.element('#inventory-items').ontoggle();
   assert.match(firstApp.element('#inventory-grid').innerHTML, /No inventory loaded/);
   assert.equal(firstApp.element('#steam-badge').src, badgeUrl);
   firstApp.element('#steam-badge').onload();
@@ -130,10 +153,35 @@ test('the server and browser import a signed-in inventory, then review a Steam-t
   assert.equal(linkedApp.element('#steam-reload').hidden, false);
   assert.match(linkedApp.element('#notice').textContent, /Imported 1 weapon skin\./);
   assert.equal(workspace().inventory[0].float, Number('0.032511178404092789'));
+  const savedMarketQuote = {...realPrice, timestamp: new Date().toISOString()};
+  localStorage.setItem('counters-workspace', JSON.stringify({
+    ...workspace(), prices: {[fixtureName]: savedMarketQuote, 'Imported price': {...savedMarketQuote, source: 'steam-history'}},
+  }));
+  const pricedApp = await openApp(origin);
+  await pricedApp.element('#steam-reload').onclick();
+  assert.deepEqual(workspace().prices, {[fixtureName]: savedMarketQuote});
+  const csv=`asset_id,name,float,location,storage_unit\n260,${fixtureName},0.031234567891,In storage units,Locker A`;
+  const importStorage=()=>pricedApp.element('#import-storage').onchange({target:{files:[{name:'storage.csv',size:csv.length,text:async()=>csv}]}});
+  await importStorage();
+  assert.deepEqual(workspace().inventory.map(item=>item.assetId),['250','260']);
+  assert.equal(workspace().inventory[1].float,0.031234567891);
+  assert.equal(pricedApp.element('#inventory-grid').innerHTML,undefined);
+  pricedApp.element('#inventory-items').open = true;
+  pricedApp.element('#inventory-items').ontoggle();
+  assert.match(pricedApp.element('#inventory-grid').innerHTML,/Stored · Locker A/);
+  pricedApp.element('#filter').value = 'Locker A';
+  pricedApp.element('#filter').oninput();
+  assert.doesNotMatch(pricedApp.element('#inventory-grid').innerHTML,/<td>250<\/td>/);
+  assert.match(pricedApp.element('#inventory-grid').innerHTML,/<td>260<\/td>/);
+  await importStorage();
+  assert.match(pricedApp.element('#notice').textContent,/0 storage skins · 1 already/);
+  await pricedApp.element('#steam-reload').onclick();
+  assert.deepEqual(workspace().inventory.map(item=>item.assetId),['250','260']);
+  assert.deepEqual(workspace().prices, {[fixtureName]: savedMarketQuote});
   privateInventory = true;
-  await linkedApp.element('#steam-reload').onclick();
-  assert.match(linkedApp.element('#notice').textContent, /private or unavailable/);
-  assert.equal(linkedApp.element('#csfloat-setup').open, true);
+  await pricedApp.element('#steam-reload').onclick();
+  assert.match(pricedApp.element('#notice').textContent, /private or unavailable/);
+  assert.equal(pricedApp.element('#csfloat-setup').open, true);
   assert.equal(workspace().inventory[0].assetId, '250');
 
   let sendButton;

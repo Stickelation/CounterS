@@ -1,6 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtemp,rmdir,unlink} from 'node:fs/promises';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {join} from 'node:path';
 import {parseLowestListing,createLowestListingProvider} from '../lib/steam-prices.js';
+import {openSteamPriceCache} from '../lib/steam-price-cache.js';
 import {validateQuotes} from '../lib/tradeup.js';
 
 test('lowest listings parse USD without substituting median sales prices',()=>{
@@ -26,7 +30,10 @@ test('rate limits apply a cooldown and failures never become cached quotes',asyn
  const get=createLowestListingProvider({interval:0,now:()=>time,fetchImpl:async()=>{calls++;return {ok:false,status:429};}});
  await assert.rejects(get('A'),e=>e.status===429&&e.retryAfter===120);
  time+=119_000;await assert.rejects(get('B'),e=>e.status===429&&e.retryAfter===1);assert.equal(calls,1);
- time+=1_000;await assert.rejects(get('A'),e=>e.status===429);assert.equal(calls,2);
+ time+=1_000;await assert.rejects(get('A'),e=>e.status===429&&e.retryAfter===240);assert.equal(calls,2);
+ time+=239_000;await assert.rejects(get('B'),e=>e.status===429&&e.retryAfter===1);assert.equal(calls,2);
+ time+=1_000;await assert.rejects(get('A'),e=>e.status===429&&e.retryAfter===480);assert.equal(calls,3);
+ time+=480_000;await assert.rejects(get('A'),e=>e.status===429&&e.retryAfter===900);assert.equal(calls,4);
 });
 test('Steam Retry-After seconds and HTTP dates delay uncached requests while cached prices stay available',async()=>{
  const start=Date.parse('2026-10-21T12:00:00Z');
@@ -60,8 +67,26 @@ test('uncached requests start four seconds apart and slow down after rate limits
  await get('D');await get('E');
  await assert.rejects(get('F'),e=>e.retryAfter===120);
  time+=120_000;
- await get('G');await get('H');
- assert.deepEqual(calls,[0,4000,8000,128000,134000,140000,260000,269000]);
+ await get('G');await get('H',{pacing:3000});await get('I',{pacing:5000});
+ assert.deepEqual(calls,[0,4000,8000,128000,134000,140000,260000,269000,278000]);
+});
+test('the selected pricing interval applies to uncached quotes',async()=>{
+ let time=0;
+ const calls=[];
+ const get=createLowestListingProvider({
+  now:()=>time,
+  sleep:async ms=>{time+=ms;},
+  fetchImpl:async()=>{
+   calls.push(time);
+   return Response.json({success:true,lowest_price:'$2.00'});
+  },
+ });
+ await get('A');
+ await get('B',{pacing:5000});
+ await get('B',{pacing:3000});
+ await get('C',{pacing:3000});
+ await get('D');
+ assert.deepEqual(calls,[0,5000,8000,12000]);
 });
 test('unavailable listings are remembered briefly without becoming prices',async()=>{
  let time=100000,calls=0;
@@ -71,6 +96,30 @@ test('unavailable listings are remembered briefly without becoming prices',async
  await assert.rejects(get('A'),e=>e.status===404);
  await assert.rejects(get('A'),e=>e.status===404);assert.equal(calls,1);
  time+=300001;await assert.rejects(get('A'),e=>e.status===404);assert.equal(calls,2);
+});
+test('the shared Steam quote cache survives restarts and expires or removes unavailable quotes',async t=>{
+ const dir=await mkdtemp(fileURLToPath(new URL('./steam-quotes-test-',import.meta.url)));
+ const file=pathToFileURL(join(dir,'quotes.json'));
+ t.after(async()=>{await unlink(file).catch(()=>{});await rmdir(dir);});
+ let time=Date.parse('2026-12-12T12:00:00Z'),calls=0;
+ const now=()=>time;
+ const cache=await openSteamPriceCache(file,{now});
+ const quote=await createLowestListingProvider({now,quoteCache:cache,fetchImpl:async()=>{
+  calls++;return Response.json({success:true,lowest_price:'$2.00'});
+ }})('A');
+ const restarted=await openSteamPriceCache(file,{now});
+ const empty=async()=>{calls++;return Response.json({success:true});};
+ const get=createLowestListingProvider({now,quoteCache:restarted,fetchImpl:empty});
+ assert.equal((await get('A')).timestamp,quote.timestamp);
+ assert.equal(calls,1);
+ time+=300_001;
+ assert.equal(restarted.get('A').price,2);
+ await assert.rejects(get('A'),e=>e.status===404);
+ assert.equal(calls,2);
+ assert.equal((await openSteamPriceCache(file,{now})).get('A'),undefined);
+ await restarted.record('B',{...quote,timestamp:new Date(time).toISOString()});
+ time+=24*60*60_000;
+ assert.equal((await openSteamPriceCache(file,{now})).get('B'),undefined);
 });
 test('network, HTTP, and malformed responses give explicit errors without prices',async()=>{
  for(const fetchImpl of [async()=>{throw Error('blocked');},async()=>({ok:false,status:403}),async()=>({ok:true,json:async()=>{throw Error('invalid');}})]){

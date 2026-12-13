@@ -23,6 +23,14 @@ test('standalone rejects live Steam operations explicitly and does not invent qu
  await assert.rejects(api('/api/demo'),e=>e.status===404);
  for(const path of ['/api/price?name=test','/api/inventory?steamId=test'])await assert.rejects(api(path),e=>e.status===503&&/server/.test(e.message));
  await assert.rejects(api('/api/steam/sign-in',{method:'POST',body:'{}'}),e=>e.status===503&&/server/.test(e.message));
+ await assert.rejects(api('/api/prices/csroi',{method:'POST',body:'{}'}),e=>e.status===503&&/CSROI/.test(e.message));
+});
+test('standalone uses imported CSROI estimates independently of Steam quotes',async()=>{
+ const estimates=Object.fromEntries(Object.entries(fixture.prices).map(([name,quote])=>[name,{...quote,source:'csroi-estimate'}]));
+ const body={...fixture,prices:estimates,alternatePrices:fixture.prices,priceSource:'csroi',floatRule:'normalized'};
+ const result=await api('/api/analyze',{method:'POST',body:JSON.stringify(body)});
+ assert.equal(result.best.length,10);
+ assert.ok(result.best[0].inputs.every(input=>input.quote.source==='csroi-estimate'));
 });
 test('standalone validates imported floats and preserves duplicate-asset protection',async()=>{
  const original=fixture.inventory[0];

@@ -45,6 +45,19 @@
   white-space: nowrap;
 }
 
+.contract-skin {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.contract-skin-image {
+  flex: none;
+  width: 80px;
+  height: 52px;
+  object-fit: contain;
+}
+
 @media (max-width: 900px) {
   .contract-card {
     grid-template-columns: 24px minmax(0, 1fr) auto;
@@ -96,6 +109,39 @@
 .steam-sign-in img {
   display: block;
 }
+.price-pace {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scope-controls {
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scope-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.scope-controls select {
+  min-width: 0;
+  max-width: min(260px, 65vw);
+}
+.inventory-tools {
+  margin-bottom: 8px;
+}
+.inventory-scroll {
+  max-block-size: min(28rem, 55vh);
+  overflow: auto;
+}
+.inventory-scroll:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
 
 </style>
 </head>
@@ -138,15 +184,36 @@
       <textarea id="exporter-code-text" hidden readonly aria-label="Exporter bookmark URL"></textarea>
       <p id="exporter-status" role="status"></p>
     </details>
+    <div class="actions scope-controls" role="group" aria-label="Pricing and ranking scope">
+      <label>Rarity <select id="scope-rarity"><option value="">All rarities</option></select></label>
+      <label>Collection <select id="scope-collection"><option value="">All collections</option></select></label>
+      <label>Location <select id="scope-location"><option value="">All locations</option></select></label>
+      <span id="scope-count" hidden></span>
+    </div>
     <div class="actions workflow">
+      <label class="price-pace">Price source
+        <select id="price-source">
+          <option value="steam" selected>Steam lowest listings</option>
+          <option value="csroi">CSROI estimates (bulk)</option>
+        </select>
+      </label>
       <button id="refresh-prices" class="secondary">Refresh Steam prices</button>
+      <label id="price-pace" class="price-pace"> Steam request interval
+        <select id="price-interval">
+          <option value="3">3 seconds</option>
+          <option value="4" selected>4 seconds</option>
+          <option value="5">5 seconds</option>
+        </select>
+      </label>
       <label class="float-rule">Float rule
         <select id="float-rule"><option value="normalized">Normalized</option><option value="legacy">Raw average (legacy)</option></select>
       </label>
       <button id="analyze" class="primary">Calculate ROI</button>
     </div>
+    <p id="csroi-disclosure" hidden>Pricing by <a href="https://csroi.com/" target="_blank" rel="noopener noreferrer">CSROI.com</a>. Snapshot estimates may use recent sales. Individual quote times are unavailable. <span id="csroi-download"></span></p>
     <div class="actions secondary-actions">
       <label class="secondary file">Import inventory file<input type="file" id="import" accept="application/json,.json"></label>
+      <label class="secondary file" title="Add a CSV or JSON export with each stored skin’s asset ID, market name and exact float">Add storage unit items<input type="file" id="import-storage" accept=".csv,.json,text/csv,application/json"></label>
       <button id="export" class="secondary">Export inventory</button>
       <button id="clear" class="secondary">Clear inventory</button>
     </div>
@@ -162,9 +229,14 @@
       <span>Weapon skins <strong id="count">0</strong></span>
       <span id="eligible">0 floats · 0 priced</span>
       <span>Input value <strong id="value">—</strong></span>
-      <input id="filter" type="search" placeholder="Search inputs" aria-label="Search inputs">
     </div>
-    <div id="inventory-grid" class="table-wrap"></div>
+    <details id="inventory-items" class="setup">
+      <summary>Inventory items</summary>
+      <div class="inventory-tools">
+        <input id="filter" type="search" placeholder="Search inputs" aria-label="Search inputs">
+      </div>
+      <div id="inventory-grid" class="inventory-scroll" tabindex="0" role="region" aria-label="Inventory table"></div>
+    </details>
   </section>
   <section id="overview" aria-labelledby="outputs-heading">
     <div class="section-heading"><h2 id="outputs-heading">Outputs</h2></div>
@@ -180,6 +252,8 @@
 <script type="module">
 (()=>{
 const rarities = ['Consumer Grade','Industrial Grade','Mil-Spec Grade','Restricted','Classified','Covert'];
+const inventoryLimit=2000;
+const wearTiers=['Factory New','Minimal Wear','Field-Tested','Well-Worn','Battle-Scarred'];
 const indexes=new WeakMap();
 function index(catalog){
  if(indexes.has(catalog))return indexes.get(catalog);
@@ -187,28 +261,43 @@ function index(catalog){
  for(const s of catalog){const key=`${s.collection}:${s.rarity}`;if(!pools.has(key))pools.set(key,[]);pools.get(key).push(s);}
  const result={byId,pools};indexes.set(catalog,result);return result;
 }
-function wear(f) { return f < .07 ? 'Factory New' : f < .15 ? 'Minimal Wear' : f < .38 ? 'Field-Tested' : f < .45 ? 'Well-Worn' : 'Battle-Scarred'; }
-function marketName(s, f, stattrak = false) { return `${stattrak ? 'StatTrak™ ' : ''}${s.name} (${wear(f)})`; }
+function wearIndex(f) { return f < .07 ? 0 : f < .15 ? 1 : f < .38 ? 2 : f < .45 ? 3 : 4; }
+function wear(f) { return wearTiers[wearIndex(f)]; }
+function listingName(s, tier, stattrak) { return `${stattrak ? 'StatTrak™ ' : ''}${s.name} (${tier})`; }
+function marketName(s, f, stattrak = false) { return listingName(s,wear(f),stattrak); }
+function inputFloat(i,s,rule) { return rule==='normalized'?(i.float-s.min)/(s.max-s.min):i.float; }
+function outputFloat(s,avg) { return Math.min(s.max,Math.max(s.min,s.min+avg*(s.max-s.min))); }
 function validateInventory(items, catalog) {
-  if (!Array.isArray(items) || items.length > 500) throw Error('Import an array of at most 500 inventory items.');
+  if (!Array.isArray(items) || items.length > inventoryLimit) throw Error(`Import an array of at most ${inventoryLimit} inventory items.`);
+  const {byId}=index(catalog);
   const ids = new Set();
   return items.map((i, n) => {
-    const skin = catalog.find(s => s.id === i.skinId);
+    const skin = byId.get(i?.skinId);
     if (!skin) throw Error(`Item ${n+1}: unknown skinId.`);
     if (typeof i.float !== 'number' || !Number.isFinite(i.float) || i.float < skin.min || i.float > skin.max) throw Error(`Item ${n+1}: float must be between ${skin.min} and ${skin.max}.`);
     const assetId = String(i.assetId || `import-${n}`);
     if (ids.has(assetId)) throw Error('Duplicate asset ID: '+assetId);
     ids.add(assetId);
     if (i.stattrak && !skin.stattrak) throw Error(`Item ${n+1}: skin does not support StatTrak.`);
-    return {assetId, skinId:skin.id, float:i.float, stattrak:!!i.stattrak, souvenir:!!i.souvenir, floatSource:['csfloat-extension','steam-asset-property'].includes(i.floatSource)?i.floatSource:'imported'};
+    const item={assetId, skinId:skin.id, float:i.float, stattrak:!!i.stattrak, souvenir:!!i.souvenir, floatSource:['csfloat-extension','steam-asset-property'].includes(i.floatSource)?i.floatSource:'imported'};
+    if(typeof i.storageUnit==='string'&&i.storageUnit.trim())item.storageUnit=i.storageUnit.trim().slice(0,120);
+    return item;
   });
 }
-function validateQuotes(quotes) {
+function validateQuotes(quotes, priceSource) {
   if (!quotes || typeof quotes !== 'object' || Array.isArray(quotes)) throw Error('Prices must be an object keyed by Steam market name.');
   for (const [name,q] of Object.entries(quotes)) {
-    if (!q || !Number.isFinite(q.price) || q.price <= 0 || q.currency !== 'USD' || !['steam-lowest-listing','steam-last-sale','steam-history'].includes(q.source) || !Number.isFinite(Date.parse(q.timestamp))) throw Error(`Invalid USD price, source, or timestamp for ${name}.`);
+    if (!q || !Number.isFinite(q.price) || q.price <= 0 || q.currency !== 'USD' || !['steam-lowest-listing','steam-last-sale','steam-history','csroi-estimate'].includes(q.source) || !Number.isFinite(Date.parse(q.timestamp))) throw Error(`Invalid USD price, source, or timestamp for ${name}.`);
+    if (priceSource && (q.source === 'csroi-estimate') !== (priceSource === 'csroi')) throw Error(`Price source does not match the selected pricing mode for ${name}.`);
   }
   return quotes;
+}
+function validateAnalysisQuotes({prices,priceSource='steam',alternatePrices}) {
+  if (!['steam','csroi'].includes(priceSource)) throw Error('Choose a supported price source.');
+  if (alternatePrices !== undefined) {
+    validateQuotes(alternatePrices,priceSource === 'csroi' ? 'steam' : 'csroi');
+  }
+  return validateQuotes(prices,priceSource);
 }
 function contract(items, catalog, quotes, {fee=.15, floatRule='normalized'}={}) {
   if (items.length !== 10) throw Error('A standard contract requires 10 items.');
@@ -216,14 +305,14 @@ function contract(items, catalog, quotes, {fee=.15, floatRule='normalized'}={}) 
   const skins = items.map(i=>byId.get(i.skinId));
   const rank = skins[0].rarity, st = items[0].stattrak;
   if (rank >= 5 || items.some((i,n)=>i.souvenir || i.stattrak !== st || skins[n].rarity !== rank)) throw Error('Incompatible contract inputs.');
-  const avg = items.reduce((sum,i,n)=>sum+(floatRule==='normalized' ? (i.float-skins[n].min)/(skins[n].max-skins[n].min) : i.float),0)/10;
+  const avg = items.reduce((sum,i,n)=>sum+inputFloat(i,skins[n],floatRule),0)/10;
   const counts = new Map(); skins.forEach(s=>counts.set(s.collection,(counts.get(s.collection)||0)+1));
   const outcomes = [];
   for (const [collection,count] of counts) {
     const pool = (pools.get(`${collection}:${rank+1}`)||[]).filter(s=>!st || s.stattrak);
     if (!pool.length) throw Error('Collection has no eligible next-tier outputs.');
     for (const s of pool) {
-      const float = Math.min(s.max,Math.max(s.min,s.min+avg*(s.max-s.min)));
+      const float = outputFloat(s,avg);
       const name = marketName(s,float,st);
       outcomes.push({skinId:s.id,name,float,probability:count/10/pool.length,quote:quotes[name]||null});
     }
@@ -239,12 +328,34 @@ function analyze(items,catalog,quotes,options={}) {
   const limit=1_000_000;
   const groups=new Map();
   const {byId,pools}=index(catalog);
+  const requiredPriceNames=[],missing=[],listings=new Map(),collectionPools=new Map();
+  const {floatRule='normalized'}=options;
+  function listing(name){
+    if(!listings.has(name))listings.set(name,{name,quote:quotes[name],seen:false});
+    return listings.get(name);
+  }
+  function markRequired(entry){
+    if(!entry.seen){
+      entry.seen=true;
+      requiredPriceNames.push(entry.name);
+      if(!entry.quote)missing.push(entry.name);
+    }
+  }
   for (const i of items) {
     const s=byId.get(i.skinId);
-    const outputs=pools.get(`${s.collection}:${s.rarity+1}`);
-    if(i.souvenir || s.rarity>=5 || !outputs?.length || (i.stattrak && !outputs.some(o=>o.stattrak))) continue;
+    if(i.souvenir||s.rarity>=5)continue;
+    const collectionKey=`${s.collection}:${s.rarity}:${i.stattrak}`;
+    if(!collectionPools.has(collectionKey)){
+      const outputs=(pools.get(`${s.collection}:${s.rarity+1}`)??[])
+        .filter(output=>!i.stattrak||output.stattrak)
+        .map(skin=>({skin,tiers:wearTiers.map(tier=>listing(listingName(skin,tier,i.stattrak)))}));
+      collectionPools.set(collectionKey,{outputs,count:0});
+    }
+    const collection=collectionPools.get(collectionKey);
+    if(!collection.outputs.length)continue;
     const key=`${s.rarity}-${i.stattrak}`;
-    if(!groups.has(key)) groups.set(key,[]); groups.get(key).push(i);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push({item:i,collection,listing:listing(marketName(s,i.float,i.stattrak)),adjustedFloat:inputFloat(i,s,floatRule)});
   }
   const eligible=[...groups.values()].reduce((n,g)=>n+g.length,0);
   const searchGroups=[...groups.values()].filter(pool=>pool.length>=10).map(pool=>({pool}));
@@ -259,12 +370,31 @@ function analyze(items,catalog,quotes,options={}) {
   }
 
   let checked=0, incomplete=0;
-  const best=[], missing=new Set();
+  const best=[], usedCollections=[];
   function evaluate(picked){
     checked++;
-    const c=contract(picked,catalog,quotes,options);
-    if(!c.complete){incomplete++;c.missing.forEach(n=>missing.add(n));return;}
-    if(best.length===10&&c.grossRoi<=best[9].grossRoi)return;
+    // Score with precomputed input data. Build full contract details only for contenders.
+    let sum=0,cost=0,expected=0,complete=true;
+    for(const row of picked){
+      markRequired(row.listing);
+      if(row.listing.quote)cost+=row.listing.quote.price;else complete=false;
+      sum+=row.adjustedFloat;
+      if(row.collection.count++===0)usedCollections.push(row.collection);
+    }
+    const average=sum/10;
+    for(const collection of usedCollections){
+      const probability=collection.count/10/collection.outputs.length;
+      collection.count=0;
+      for(const output of collection.outputs){
+        const entry=output.tiers[wearIndex(outputFloat(output.skin,average))];
+        markRequired(entry);
+        if(entry.quote)expected+=entry.quote.price*probability;else complete=false;
+      }
+    }
+    usedCollections.length=0;
+    if(!complete){incomplete++;return;}
+    if(best.length===10&&(expected-cost)/cost<=best[9].grossRoi)return;
+    const c=contract(picked.map(row=>row.item),catalog,quotes,options);
     best.push(c);best.sort((a,b)=>b.grossRoi-a.grossRoi);if(best.length>10)best.pop();
   }
   function visit(pool,start,picked) {
@@ -290,7 +420,7 @@ function analyze(items,catalog,quotes,options={}) {
       evaluate(picked);
     }
   }
-  return {best,checked,incomplete,truncated,missing:[...missing],eligible};
+  return {best,checked,incomplete,truncated,missing,eligible,requiredPriceNames};
 }
 
 function combinationCounts(size){
@@ -322,10 +452,14 @@ function createWeaponSkinLookup(catalog) {
 
 function importSteamFloats(data,catalog,{publicInventory=false}={}) {
   if(data?.format!=='counters-steam-floats-v1'||!Array.isArray(data.inventory)||data.inventory.length>10000)throw Error('Invalid CounterS Steam float export.');
+  return importSkinRows(data.inventory,catalog,publicInventory?'public-primary-inventory':'loaded-primary-inventory-only');
+}
+
+function importSkinRows(rows,catalog,scope){
   const inventory=[],seen=new Set();
-  const report={loaded:data.inventory.length,imported:0,unsupported:0,missingFloat:0,invalidFloat:0,scope:publicInventory?'public-primary-inventory':'loaded-primary-inventory-only'};
+  const report={loaded:rows.length,imported:0,unsupported:0,missingFloat:0,invalidFloat:0,scope};
   const skinForName=createWeaponSkinLookup(catalog);
-  for(const item of data.inventory) {
+  for(const item of rows) {
     const name=item?.market_hash_name;
     if(typeof name!=='string')throw Error('Export contains an invalid market name.');
     const s=skinForName(name);
@@ -334,15 +468,69 @@ function importSteamFloats(data,catalog,{publicInventory=false}={}) {
     if(seen.has(item.assetId))throw Error('Export contains duplicate asset IDs.');seen.add(item.assetId);
     if(item.float===null||item.float===undefined){report.missingFloat++;continue;}
     if(typeof item.float!=='number'||!Number.isFinite(item.float)||item.float<s.min||item.float>s.max){report.invalidFloat++;continue;}
-    inventory.push({assetId:item.assetId,skinId:s.id,float:item.float,stattrak:name.startsWith('StatTrak™ '),souvenir:name.startsWith('Souvenir '),floatSource:['csfloat-extension','steam-asset-property'].includes(item.floatSource)?item.floatSource:'imported'});
+    inventory.push({assetId:item.assetId,skinId:s.id,float:item.float,stattrak:name.startsWith('StatTrak™ '),souvenir:name.startsWith('Souvenir '),floatSource:item.floatSource,storageUnit:item.storageUnit});
   }
-  if(inventory.length>500)throw Error('More than 500 supported skins were found. Capture a smaller inventory selection.');
+  if(inventory.length>inventoryLimit)throw Error(`More than ${inventoryLimit} supported skins were found. Import a smaller selection.`);
   if(!inventory.length){
-    const hint=publicInventory?'Open your Steam inventory and use Send to CounterS.':'Capture more CS2 inventory pages with exact floats, then try again.';
+    const hint=scope==='storage-units'?'Export individual storage skins with exact floats.':scope==='public-primary-inventory'?'Open your Steam inventory and use Send to CounterS.':'Capture more CS2 inventory pages with exact floats, then try again.';
     throw Error(`No supported skins with valid floats found (${report.unsupported} unsupported, ${report.missingFloat} missing floats, ${report.invalidFloat} invalid floats). ${hint}`);
   }
   report.imported=inventory.length;
   return {inventory:validateInventory(inventory,catalog),prices:{},report};
+}
+
+function parseStorageCsv(csv){
+  const input=csv.replace(/^\uFEFF/,'');
+  const field=/"((?:[^"]|"")*)"|([^",\r\n]*)/y;
+  const rows=[];
+  let row=[],offset=0;
+  while(offset<input.length){
+    field.lastIndex=offset;
+    const match=field.exec(input);
+    if(!match)throw Error('Invalid CSV field in the storage export.');
+    row.push(match[1]?.replaceAll('""','"')??match[2]);
+    offset=field.lastIndex;
+    const delimiter=input[offset++];
+    if(delimiter===','){
+      if(offset===input.length){row.push('');rows.push(row);}
+      continue;
+    }
+    if(delimiter==='\r'&&input[offset]==='\n')offset++;
+    if(delimiter!==undefined&&delimiter!=='\r'&&delimiter!=='\n')throw Error('Invalid CSV delimiter in the storage export.');
+    if(row.some(cell=>cell.trim()))rows.push(row);
+    row=[];
+    if(rows.length>10001)throw Error('Storage exports can contain at most 10,000 rows.');
+  }
+  const headers=rows.shift()?.map(column=>column.trim().toLowerCase().replace(/[\s-]+/g,'_'))??[];
+  if(!['asset_id','assetid','item_id'].some(name=>headers.includes(name)))throw Error('Use a per-item storage CSV with an Asset ID column.');
+  if(new Set(headers).size!==headers.length||rows.some(row=>row.length!==headers.length))throw Error('The storage CSV has duplicate columns or uneven rows.');
+  return rows.map(row=>Object.fromEntries(headers.map((name,i)=>[name,row[i]])));
+}
+
+function importStorageUnits(data,catalog){
+  const rows=Array.isArray(data)?data:typeof data?.csv==='string'?parseStorageCsv(data.csv):data?.items??data?.inventory??data?.data;
+  if(!Array.isArray(rows)||rows.length>10000)throw Error('Use a storage CSV or a JSON list of up to 10,000 item rows.');
+  const storageRows=[];
+  for(const row of rows){
+    const location=String(row?.location??'').trim().toLowerCase();
+    if(location&&!['storage','storage unit','storage units','in storage units'].includes(location))continue;
+    const id=row?.assetId??row?.asset_id??row?.assetid??row?.item_id;
+    const wear=row?.float??row?.float_value??row?.paint_wear??row?.item_paint_wear;
+    const floatText=typeof wear==='string'?wear.trim():null;
+    const unit=row?.storageUnit??row?.storage_unit??row?.storage_name??row?.casket_id;
+    let name=row?.market_hash_name??row?.name??row?.item_name??row?.item?.market_hash_name;
+    if(typeof name==='string'){
+      name=name.trim().replace(/^StatTrak /,'StatTrak™ ');
+      if(!name.startsWith('StatTrak™ ')&&['yes','true','1'].includes(String(row.stattrak).toLowerCase()))name=`StatTrak™ ${name}`;
+    }
+    storageRows.push({
+      assetId:typeof id==='string'?id.trim():Number.isSafeInteger(id)?String(id):null,
+      market_hash_name:name,
+      float:floatText===null?wear:floatText===''?null:/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(floatText)?Number(floatText):NaN,
+      storageUnit:typeof unit==='string'&&unit.trim()?unit:Number.isSafeInteger(unit)?`Storage unit ${unit}`:'Storage unit',
+    });
+  }
+  return importSkinRows(storageRows,catalog,'storage-units');
 }
 
 
@@ -355,12 +543,14 @@ function createStandaloneApi(catalog) {
   if(method==='GET'&&url.pathname==='/api/catalog')return catalog;
   if(method==='GET'&&url.pathname==='/api/health')return {ok:true,catalog:catalog.length,mode:'standalone'};
   if(['/api/price','/api/inventory','/api/steam/sign-in','/api/steam/result','/api/steam/callback'].includes(url.pathname))throw Object.assign(new Error('Live Steam requests require the running CounterS app server. This preview supports imported inventory and prices.'),{status:503});
+  if(url.pathname==='/api/prices/csroi')throw Object.assign(new Error('Downloading CSROI estimates requires the running CounterS app server. This preview supports imported prices.'),{status:503});
   if(method==='POST') {
    if(typeof options.body!=='string'||options.body.length>2_000_000)throw Error('Request must be JSON, at most 2 MB.');
    const data=JSON.parse(options.body);
    if(url.pathname==='/api/import-steam-floats')return importSteamFloats(data,catalog);
+   if(url.pathname==='/api/import-storage-units')return importStorageUnits(data,catalog);
    if(url.pathname==='/api/analyze') {
-    const items=validateInventory(data.inventory,catalog),quotes=validateQuotes(data.prices);
+    const items=validateInventory(data.inventory,catalog),quotes=validateAnalysisQuotes(data);
     if(!['normalized','legacy'].includes(data.floatRule))throw Error('Choose a supported float rule.');
     return analyze(items,catalog,quotes,{floatRule:data.floatRule,fee:0});
    }
@@ -374,40 +564,84 @@ globalThis.CounterSOfflineApi=createStandaloneApi(embeddedCatalog);
 globalThis.CounterSExporterSource="// Runs only when the user invokes the exporter in their Steam inventory tab.\r\n// Reads item data from the page without accessing Steam session data.\r\n(function installCounterSExporter(destination) {\r\n  if (location.origin !== 'https://steamcommunity.com' || !/^\\/(?:id|profiles)\\/[^/]+\\/inventory\\/?$/.test(location.pathname)) {\r\n    alert('Open your Steam Community CS2 inventory, then run this bookmark.');\r\n    return;\r\n  }\r\n  if (!/^http:\\/\\/(?:127\\.0\\.0\\.1|localhost)(?::\\d{1,5})?\\/$/.test(destination??'')) destination=null;\r\n  if (document.getElementById('counters-float-export')) return;\r\n  const captured=new Map();\r\n  const wearTier=/ \\((?:Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\\)$/;\r\n  let timer;\r\n  const panel=document.createElement('section');\r\n  panel.id='counters-float-export';\r\n  Object.assign(panel.style,{position:'fixed',bottom:'20px',right:'20px',zIndex:'2147483647',background:'#171d16',color:'#e6e9ed',border:'1px solid #b6f36a',borderRadius:'8px',padding:'18px',width:'340px',font:'13px/1.6 system-ui',boxShadow:'0 8px 32px #0008'});\r\n  const title=document.createElement('strong');title.textContent='CounterS · Capture inventory floats';\r\n  const status=document.createElement('p');status.setAttribute('role','status');\r\n  const help=document.createElement('p');help.textContent=destination?'Browse the CS2 inventory pages you want to capture, then send the items to CounterS.':'Browse your CS2 inventory pages, download the file, then import it in CounterS.';\r\n  const send=document.createElement('button');send.textContent='Send to CounterS';send.hidden=!destination;\r\n  const download=document.createElement('button');download.textContent='Download CounterS inventory';\r\n  if(destination)download.style.marginLeft='8px';\r\n  const close=document.createElement('button');close.textContent='Close';close.style.marginLeft='8px';\r\n  panel.append(title,status,help,send,download,close);document.body.append(panel);\r\n  function floatValue(value) {\r\n    if(typeof value!=='number' && typeof value!=='string')return null;\r\n    if(typeof value==='string'&&!value.trim())return null;\r\n    const number=Number(value);return Number.isFinite(number)&&number>=0&&number\u003c=1?number:null;\r\n  }\r\n  function capture() {\r\n    const active=typeof g_ActiveInventory!=='undefined'?g_ActiveInventory:null;\r\n    if(!active){status.textContent='Select your CS2 inventory and wait for it to load.';return;}\r\n    if(active.appid!=null&&Number(active.appid)!==730){status.textContent='Select Counter-Strike 2. Other games are not captured.';return;}\r\n    // Trade-protected context 16 is intentionally excluded from available inputs.\r\n    const inventories=active.m_rgChildInventories?[active.m_rgChildInventories['2']].filter(Boolean):[active];\r\n    for(const inv of inventories) {\r\n      if(inv.contextid!=null&&String(inv.contextid)!=='2')continue;\r\n      for(const [key,asset] of Object.entries(inv.m_rgAssets||inv.rgInventory||{})) {\r\n        if(asset.appid!=null&&Number(asset.appid)!==730)continue;\r\n        if(asset.contextid!=null&&String(asset.contextid)!=='2')continue;\r\n        const assetId=String(asset.assetid||asset.id||key);\r\n        const description=asset.description||asset;\r\n        const name=description.market_hash_name;\r\n        if(!/^\\d+$/.test(assetId)||typeof name!=='string'||name.startsWith('★')||!wearTier.test(name))continue;\r\n        const inventoryProperties=inv.m_rgAssetProperties?.[assetId];\r\n        const lists=[asset.asset_properties,inventoryProperties?.asset_properties??inventoryProperties];\r\n        let value=null;\r\n        for(const list of lists){const property=Array.isArray(list)?list.find(p=>Number(p.propertyid)===2):null;value=floatValue(property?.float_value);if(value!==null)break;}\r\n        const previous=captured.get(assetId);\r\n        captured.set(assetId,{assetId,market_hash_name:name,float:value??previous?.float??null,floatSource:value!==null?'steam-asset-property':previous?.floatSource||null});\r\n      }\r\n    }\r\n    // CSFloat 5.x uses Lit elements in the page's main world. itemInfo retains\r\n    // the full precision value; the visible overlay is rounded and is not read.\r\n    for(const element of document.querySelectorAll('csfloat-inventory-item-holder-metadata')) {\r\n      if(element.isTradeProtected)continue;\r\n      const assetId=String(element.assetId||element.parentElement?.id?.split('_')[2]||'');\r\n      const value=floatValue(element.itemInfo?.floatvalue);\r\n      if(value===null||!captured.has(assetId))continue;\r\n      const previous=captured.get(assetId);\r\n      captured.set(assetId,{...previous,float:value,floatSource:'csfloat-extension'});\r\n    }\r\n    const ready=[...captured.values()].filter(i=>i.float!==null).length;\r\n    status.textContent=`${captured.size} weapon skins captured · ${ready} exact floats · ${captured.size-ready} without floats. Scope: loaded primary inventory only.`;\r\n    send.disabled=ready===0;\r\n    download.disabled=captured.size===0;\r\n  }\r\n  function getCapture(){\r\n    capture();\r\n    return {format:'counters-steam-floats-v1',exportedAt:new Date().toISOString(),scope:'loaded-primary-inventory-only',inventory:[...captured.values()]};\r\n  }\r\n  send.onclick=()=>{\r\n    const data=getCapture();\r\n    if(!data.inventory.some(item=>item.float!==null)){\r\n      help.textContent='No exact floats are available yet. Browse your CS2 inventory and wait for item details to load.';\r\n      return;\r\n    }\r\n    const payload=encodeURIComponent(JSON.stringify(data));\r\n    if(payload.length>500_000){\r\n      help.textContent='This capture is too large to send in one step. Download it or reopen the panel and capture fewer pages.';\r\n      return;\r\n    }\r\n    const link=document.createElement('a');\r\n    link.href=`${destination}#steam-capture=${payload}`;\r\n    link.target='_blank';\r\n    link.rel='noopener noreferrer';\r\n    link.click();\r\n  };\r\n  download.onclick=()=>{\r\n    const data=getCapture();\r\n    if(!data.inventory.length)return;\r\n    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));\r\n    const a=document.createElement('a');a.href=url;a.download='counters-steam-floats.json';a.click();\r\n    setTimeout(()=>URL.revokeObjectURL(url),1000);\r\n  };\r\n  close.onclick=()=>{clearInterval(timer);panel.remove();};\r\n  capture();timer=setInterval(capture,1000);\r\n})\r\n";
 })();
 const $=s=>document.querySelector(s);
-const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n);
+const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format;
 const pct=n=>`${n>=0?'+':''}${(n*100).toFixed(2)}%`;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const standalone=typeof globalThis.CounterSOfflineApi==='function';
 const steamReturn=!standalone&&new URLSearchParams(location.search).get('steam-return')==='1';
 const capturePrefix='#steam-capture=';
 const reusablePriceAge=60*60_000;
+const resumablePriceAge=24*reusablePriceAge;
+const priceRetryKey='counters-price-retry-at';
+const priceIntervalKey='counters-price-interval';
+const marketCacheKey='counters-market-quotes';
+const priceInterval=$('#price-interval');
+const priceSourceSelect=$('#price-source');
+const scopeKey='counters-search-scope';
+const rarityNames=['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified','Covert'];
+const rarityScope=$('#scope-rarity'),collectionScope=$('#scope-collection'),locationScope=$('#scope-location');
 let capturePayload=!standalone&&location.hash.startsWith(capturePrefix)?location.hash.slice(capturePrefix.length):null;
 if(steamReturn||capturePayload!==null)history.replaceState(null,'',location.pathname);
-let catalog=[],state={inventory:[],prices:{}},result=null,priceRefresh=null;
+let skinsById=new Map(),state={inventory:[],prices:{},csroiPrices:{}},result=null,priceRefresh=null;
+let priceSource='steam';
 let inventoryBusy=true,analyzing=false,linkedSteamId=null,pendingCapture=null;
+let priceRetryAt=0,priceRetryTimer;
 if(standalone){
- $('#refresh-prices').textContent='Steam prices (server required)';
- $('#refresh-prices').title='Open the running CounterS app to fetch Steam prices. Import price quotes to calculate ROI in this preview.';
+ $('#refresh-prices').textContent='Prices (server required)';
+ $('#refresh-prices').title='Open the running CounterS app to fetch prices. Import price quotes to calculate ROI in this preview.';
  $('#steam-actions').hidden=true;
  $('#steam-help').textContent='Open the running CounterS app to sign in or load an inventory from Steam.';
  $('#steam-id-setup').hidden=true;
  $('#capture-instructions').textContent='Download the capture file and import it with Import inventory file.';
 }else{
+ priceInterval.value='4';
+ try{
+  const retryAt=Number(localStorage.getItem(priceRetryKey));
+  if(Number.isFinite(retryAt)&&retryAt>0)priceRetryAt=retryAt;
+  const interval=localStorage.getItem(priceIntervalKey);
+  if(['3','4','5'].includes(interval))priceInterval.value=interval;
+ }catch{}
+ priceInterval.onchange=()=>{try{localStorage.setItem(priceIntervalKey,priceInterval.value);}catch{}};
  const badge=$('#steam-badge');
  badge.onload=()=>{badge.hidden=false;$('#steam-sign-in-label').hidden=true;};
- badge.src='https://shared.akamai.steamstatic.com/community_assets/images/steamworks_docs/english/sits_large_noborder.png';
+ badge.src='/api/skin-image?id=sign-in-badge';
 }
 function updateControls(){
  const busy=inventoryBusy||analyzing||Boolean(priceRefresh);
- for(const selector of ['#analyze','#import','#float-rule','#clear','#steam-accept'])$(selector).disabled=busy;
+ for(const selector of ['#analyze','#import','#import-storage','#float-rule','#clear','#steam-accept'])$(selector).disabled=busy;
+ for(const control of [rarityScope,collectionScope,locationScope])control.disabled=busy;
+ priceSourceSelect.value=priceSource;
+ priceSourceSelect.disabled=busy;
  for(const selector of ['#steam-sign-in','#steam-reload','#steam-id','#connect'])$(selector).disabled=standalone||busy;
- $('#refresh-prices').disabled=standalone||inventoryBusy||analyzing;
+ updatePriceControl();
+}
+function updatePriceControl(){
+ const button=$('#refresh-prices');
+ const csroi=priceSource==='csroi';
+ const seconds=Math.ceil((priceRetryAt-Date.now())/1000);
+ const cooling=!csroi&&!priceRefresh&&seconds>0;
+ $('#price-pace').hidden=standalone||csroi;
+ $('#csroi-disclosure').hidden=!csroi;
+ button.disabled=standalone||inventoryBusy||analyzing||cooling;
+ if(standalone)return;
+ if(priceRetryTimer!==undefined){clearTimeout(priceRetryTimer);priceRetryTimer=undefined;}
+ if(cooling){
+  button.textContent=`Resume pricing in ${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
+  priceRetryTimer=setTimeout(updatePriceControl,1000);
+ }else button.textContent=priceRefresh?'Stop price refresh':csroi?'Refresh CSROI estimates':priceRetryAt?'Resume Steam prices':'Refresh Steam prices';
 }
 updateControls();
 function notice(message,error=false){$('#notice').textContent=message;$('#notice').hidden=!message;$('#notice').classList.toggle('error',error);}
-async function api(path,options){if(standalone)return globalThis.CounterSOfflineApi(path,options);const r=await fetch(path,options);const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Request failed.'),{status:r.status});return d;}
-function post(path,data){return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});}
-function persist(){try{localStorage.setItem('counters-workspace',JSON.stringify(state));}catch{notice('Session only. Export inventory to save.');}}
+async function api(path,options){if(standalone)return globalThis.CounterSOfflineApi(path,options);const r=await fetch(path,options);const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Request failed.'),{status:r.status,retryAfter:Number(r.headers.get('Retry-After'))});return d;}
+function post(path,data,signal){return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});}
+function activePrices(workspace=state,source=priceSource){
+ return source==='csroi'?workspace.csroiPrices??{}:workspace.prices??{};
+}
+function workspaceData(){
+ const {inventory,prices,csroiPrices}=state;
+ return priceSource==='csroi'||Object.keys(csroiPrices).length?{inventory,prices,csroiPrices,priceSource}:{inventory,prices};
+}
+function persist(){try{localStorage.setItem('counters-workspace',JSON.stringify(workspaceData()));}catch{notice('Session only. Export inventory to save.');}}
 function removeLegacyDemo(workspace){
  if(!Array.isArray(workspace?.inventory))throw Error('Import needs an inventory array.');
  const inventory=workspace.inventory.filter(item=>!/^demo-(?:[0-9]|1[01])$/.test(item?.assetId??''));
@@ -417,67 +651,198 @@ function removeLegacyDemo(workspace){
  if(!removedItems&&quotes.length===entries.length)return workspace;
  return {...workspace,inventory,prices:removedItems&&!inventory.length?{}:Object.fromEntries(quotes)};
 }
-function skin(i){return catalog.find(s=>s.id===i.skinId);}
+function skin(i){return skinsById.get(i.skinId);}
+function itemLocation(item){return item.storageUnit?`unit:${item.storageUnit}`:'main';}
+function scopedInventory(){
+ const rarity=rarityScope.value,collection=collectionScope.value,location=locationScope.value;
+ if(!rarity&&!collection&&!location)return state.inventory;
+ return state.inventory.filter(item=>{
+  const finish=skin(item);
+  return (!rarity||String(finish?.rarity)===rarity)&&(!collection||finish?.collection===collection)&&(!location||itemLocation(item)===location);
+ });
+}
+function updateScopeOptions(saved={}){
+ const rarities=new Set(),collections=new Map(),locations=new Map();
+ for(const item of state.inventory){
+  const finish=skin(item);
+  if(!finish)continue;
+  rarities.add(finish.rarity);
+  if(finish.collection!==undefined)collections.set(finish.collection,finish.collectionName??finish.collection);
+  locations.set(itemLocation(item),item.storageUnit||'Main inventory');
+ }
+ const options=[
+  [rarityScope,'All rarities',rarityNames.flatMap((label,id)=>rarities.has(id)?[[String(id),label]]:[]),saved.rarity],
+  [collectionScope,'All collections',[...collections].sort((a,b)=>a[1].localeCompare(b[1])),saved.collection],
+  [locationScope,'All locations',[...locations].sort((a,b)=>a[1].localeCompare(b[1])),saved.location],
+ ];
+ for(const [control,label,entries,selected] of options){
+  control.innerHTML=`<option value="">${label}</option>${entries.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}`;
+  control.value=entries.some(([id])=>id===selected)?selected:'';
+ }
+}
+function saveScope(){
+ try{localStorage.setItem(scopeKey,JSON.stringify({rarity:rarityScope.value,collection:collectionScope.value,location:locationScope.value}));}catch{}
+}
 function wear(f){return f<.07?'Factory New':f<.15?'Minimal Wear':f<.38?'Field-Tested':f<.45?'Well-Worn':'Battle-Scarred';}
 function name(i){const s=skin(i);return s?`${i.souvenir?'Souvenir ':i.stattrak?'StatTrak™ ':''}${s.name} (${wear(i.float)})`:i.name||'Unknown skin';}
-function missingPriceNames(){
- return [...new Set([...state.inventory.map(name),...(result?.missing??[])])].filter(marketName=>!Object.hasOwn(state.prices,marketName));
+function isRecentSteamQuote(quote,time){
+ const age=time-Date.parse(quote?.timestamp);
+ return quote?.source==='steam-lowest-listing'&&quote.currency==='USD'&&Number.isFinite(quote.price)&&quote.price>0&&age>=0&&age<resumablePriceAge;
 }
-function drawInventory(){
+function saveMarketCache(cache){
+ try{
+  const latest=[...cache].sort(([,a],[,b])=>Date.parse(b.timestamp)-Date.parse(a.timestamp)).slice(0,4000);
+  localStorage.setItem(marketCacheKey,JSON.stringify(latest));
+ }catch{}
+}
+function rememberMarketQuotes(){
+ const cache=new Map();
+ if(standalone)return cache;
+ const now=Date.now();
+ let saved=[];
+ try{const parsed=JSON.parse(localStorage.getItem(marketCacheKey));if(Array.isArray(parsed))saved=parsed;}catch{}
+ for(const entry of [...saved,...Object.entries(state.prices)]){
+  if(!Array.isArray(entry))continue;
+  const [name,quote]=entry;
+  if(typeof name!=='string'||name.length>200||!isRecentSteamQuote(quote,now))continue;
+  if(cache.has(name)&&Date.parse(cache.get(name).timestamp)>Date.parse(quote.timestamp))continue;
+  const {price,currency,source,timestamp}=quote;
+  cache.set(name,{price,currency,source,timestamp});
+ }
+ saveMarketCache(cache);
+ return cache;
+}
+function missingPriceNames(inventory=scopedInventory()){
+ const prices=activePrices();
+ return [...new Set([...inventory.map(name),...(result?.missing??[])])].filter(marketName=>!Object.hasOwn(prices,marketName));
+}
+function drawInventory(inventory){
+ if(!$('#inventory-items').open)return;
  const q=$('#filter').value.toLowerCase();
- const items=state.inventory.filter(i=>(name(i)+' '+(skin(i)?.collectionName||'')).toLowerCase().includes(q));
- $('#inventory-grid').innerHTML=items.length?`<div class="table-wrap"><table><thead><tr><th>Skin</th><th>Float</th><th>Price</th><th>Asset ID</th></tr></thead><tbody>${items.map(i=>{const quote=state.prices[name(i)];return `<tr><td>${esc(name(i))}${i.souvenir?'<small>Souvenir</small>':''}</td><td title="${Number.isFinite(i.float)?esc(i.float):''}">${Number.isFinite(i.float)?i.float.toFixed(6):'Missing'}${i.floatSource?`<small>${esc(i.floatSource)}</small>`:''}</td><td>${quote?money(quote.price):'Missing'}</td><td>${esc(i.assetId)}</td></tr>`;}).join('')}</tbody></table></div>`:`<p class="empty">${state.inventory.length?'No matching items.':'No inventory loaded.'}</p>`;
+ const prices=activePrices();
+ const items=(inventory??scopedInventory()).filter(i=>(name(i)+' '+(skin(i)?.collectionName||'')+' '+(i.storageUnit||'')).toLowerCase().includes(q));
+ $('#inventory-grid').innerHTML=items.length?`<table><thead><tr><th>Skin</th><th>Float</th><th>Price</th><th>Asset ID</th></tr></thead><tbody>${items.map(i=>{const quote=prices[name(i)];return `<tr><td>${esc(name(i))}${i.souvenir?'<small>Souvenir</small>':''}${i.storageUnit?`<small>Stored · ${esc(i.storageUnit)}</small>`:''}</td><td title="${Number.isFinite(i.float)?esc(i.float):''}">${Number.isFinite(i.float)?i.float.toFixed(6):'Missing'}${i.floatSource?`<small>${esc(i.floatSource)}</small>`:''}</td><td>${quote?money(quote.price):'Missing'}</td><td>${esc(i.assetId)}</td></tr>`;}).join('')}</tbody></table>`:`<p class="empty">${state.inventory.length?'No matching items.':'No inventory loaded.'}</p>`;
 }
 function refresh(){
- const sources=new Set(Object.values(state.prices).map(q=>q.source));
- $('#price-label').textContent=sources.size===1&&sources.has('steam-lowest-listing')?'USD · Steam lowest listings':sources.size?'USD · Imported / mixed quotes':'USD';
- $('#count').textContent=state.inventory.length;
- const valid=state.inventory.filter(i=>skin(i)&&Number.isFinite(i.float));let value=0,priced=0;
- valid.forEach(i=>{const p=state.prices[name(i)];if(p){value+=p.price;priced++;}});
+ const selected=scopedInventory();
+ const prices=activePrices();
+ const quotes=Object.values(prices);
+ const sources=new Set(quotes.map(q=>q.source));
+ $('#price-label').textContent=priceSource==='csroi'?'USD · CSROI estimates':sources.size===1&&sources.has('steam-lowest-listing')?'USD · Steam lowest listings':sources.size?'USD · Imported / mixed quotes':'USD';
+ const downloadTimes=priceSource==='csroi'?[...new Set(quotes.map(q=>q.timestamp))]:[];
+ $('#csroi-download').textContent=downloadTimes.length===1?`Snapshot downloaded ${new Date(downloadTimes[0]).toLocaleString()}.`:downloadTimes.length?'Estimates come from multiple downloads.':'';
+ $('#scope-count').hidden=selected===state.inventory;
+ $('#scope-count').textContent=`${selected.length} of ${state.inventory.length} skins in scope`;
+ $('#count').textContent=selected.length;
+ const valid=selected.filter(i=>skin(i)&&Number.isFinite(i.float));let value=0,priced=0;
+ valid.forEach(i=>{const p=prices[name(i)];if(p){value+=p.price;priced++;}});
  $('#value').textContent=priced?money(value):'—';$('#eligible').textContent=`${valid.length} floats · ${priced} priced`;
- const missing=missingPriceNames();
+ const missing=missingPriceNames(selected);
  $('#roi').textContent=!priceRefresh&&!missing.length&&result?.best.length?pct(result.best[0].grossRoi):'—';
  $('#checked').textContent=result?result.checked.toLocaleString():'—';
  $('#search-label').textContent=result?(result.truncated?'Partial search':'Exhaustive search'):'10 items per contract';
- drawInventory();drawResults(missing);
+ drawInventory(selected);drawResults(missing);
 }
 function drawResults(missing){
  $('#details').innerHTML='';
  if(priceRefresh){$('#results').innerHTML='<p class="empty">Rankings appear once pricing is complete.</p>';return;}
+ if(state.inventory.length&&!scopedInventory().length){$('#results').innerHTML='<p class="empty">No skins match this scope.</p>';return;}
  if(!result){$('#results').innerHTML='<p class="empty">Load an inventory to calculate ROI.</p>';return;}
  if(result.checked&&missing.length){
-  $('#results').innerHTML=`<p class="warning">Waiting for ${missing.length} ${missing.length===1?'price':'prices'} before ranking contracts. Refresh Steam prices or export the missing price names.</p>`;
+  const source=priceSource==='csroi'?'CSROI estimates':'Steam prices';
+  $('#results').innerHTML=`<p class="warning">Waiting for ${missing.length} ${missing.length===1?'price':'prices'} before ranking contracts. Refresh ${source} or export the missing price names.</p>`;
   return;
  }
  const warning=result.truncated?`<p class="warning">Checked ${result.checked.toLocaleString()} sampled combinations across eligible groups. Some combinations were skipped.</p>`:'';
  $('#results').innerHTML=warning+(result.best.length?result.best.map((c,n)=>{const names=[...new Set(c.inputs.map(i=>skin(i).collectionName.replace(/^The /,'')))];return `<article class="contract-card"><span class="rank">${String(n+1).padStart(2,'0')}</span><div class="contract-info"><strong>${esc(names.join(' + '))}</strong><p>${esc(['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified'][skin(c.inputs[0]).rarity])} → next tier · ${c.inputs[0].stattrak?'StatTrak':'Standard'} · ${c.outcomes.length} possible outputs</p></div><div class="contract-metrics"><div class="contract-metric"><small>INPUT VALUE</small><strong>${money(c.cost)}</strong></div><div class="contract-metric"><small>EXPECTED OUTPUT</small><strong>${money(c.expected)}</strong></div><div class="contract-metric roi"><small>GROSS ROI</small><strong class="${c.grossRoi<0?'negative':''}">${pct(c.grossRoi)}</strong></div></div><button class="secondary inspect" data-index="${n}">View contract</button></article>`;}).join(''):`<div class="empty"><p>${result.checked?'Missing prices. Refresh Steam prices to calculate ROI.':'Requires 10 skins of the same rarity and StatTrak status, with floats.'}</p></div>`);
  document.querySelectorAll('.inspect').forEach(b=>b.onclick=()=>details(result.best[Number(b.dataset.index)]));
 }
-function provenance(q){return q?`${esc(q.source)} · ${esc(new Date(q.timestamp).toLocaleString())}${Date.now()-Date.parse(q.timestamp)>86400000?' · STALE (>24h)':''}`:'Missing quote';}
-function details(c){$('#details').innerHTML=`<div class="detail-panel"><p>Gross expected profit: <span class="green">${money(c.expected-c.cost)}</span> · Profit probability: ${(c.winChance*100).toFixed(1)}%.</p><div class="table-label">Inputs</div><div class="table-wrap"><table><thead><tr><th>Skin / asset</th><th>Float</th><th>Price / source</th></tr></thead><tbody>${c.inputs.map(i=>`<tr><td>${esc(i.name)}<small>${esc(i.assetId)}</small></td><td>${i.float.toFixed(6)}</td><td>${money(i.quote.price)}<small>${provenance(i.quote)}</small></td></tr>`).join('')}</tbody></table></div><div class="table-label">Outputs</div><div class="table-wrap"><table><thead><tr><th>Output skin</th><th>Float</th><th>Probability</th><th>Price / source</th><th>EV contribution</th></tr></thead><tbody>${c.outcomes.map(o=>`<tr><td>${esc(o.name)}</td><td>${o.float.toFixed(6)}</td><td class="prob">${(o.probability*100).toFixed(2)}%</td><td>${money(o.quote.price)}<small>${provenance(o.quote)}</small></td><td>${money(o.quote.price*o.probability)}</td></tr>`).join('')}</tbody></table></div></div>`;$('#details').scrollIntoView({behavior:'smooth',block:'start'});}
-function analyzeWorkspace(workspace,signal){
- return api('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...workspace,floatRule:$('#float-rule').value}),signal});
+function provenance(q){
+ if(!q)return 'Missing quote';
+ const time=esc(new Date(q.timestamp).toLocaleString());
+ if(q.source==='csroi-estimate')return `CSROI estimate · snapshot downloaded ${time} · quote time unknown`;
+ return `${esc(q.source)} · ${time}${Date.now()-Date.parse(q.timestamp)>86400000?' · STALE (>24h)':''}`;
+}
+function contractSkin(item,metadata=''){
+ const image=skin(item)?.image;
+ const thumbnail=!standalone&&typeof image==='string'&&/^https:\/\/community\.akamai\.steamstatic\.com\/economy\/image\/[A-Za-z0-9_-]+$/.test(image)
+  ?`<img class="contract-skin-image" src="/api/skin-image?id=${encodeURIComponent(item.skinId)}" alt="" width="80" height="52" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:'';
+ return `<div class="contract-skin">${thumbnail}<span>${esc(item.name)}${metadata}</span></div>`;
+}
+function details(c){
+ const panel=$('#details');
+ const inputs=c.inputs.map(i=>{
+  const asset=`<small>${esc(i.assetId)}</small>${i.storageUnit?`<small>Stored · ${esc(i.storageUnit)}</small>`:''}`;
+  return `<tr><td>${contractSkin(i,asset)}</td><td>${i.float.toFixed(6)}</td><td>${money(i.quote.price)}<small>${provenance(i.quote)}</small></td></tr>`;
+ }).join('');
+ const outputs=c.outcomes.map(o=>`<tr><td>${contractSkin(o)}</td><td>${o.float.toFixed(6)}</td><td class="prob">${(o.probability*100).toFixed(2)}%</td><td>${money(o.quote.price)}<small>${provenance(o.quote)}</small></td><td>${money(o.quote.price*o.probability)}</td></tr>`).join('');
+ panel.innerHTML=`<div class="detail-panel">
+  <p>Gross expected profit: <span class="green">${money(c.expected-c.cost)}</span> · Profit probability: ${(c.winChance*100).toFixed(1)}%.</p>
+  <div class="table-label">Inputs</div>
+  <div class="table-wrap"><table><thead><tr><th>Skin / asset</th><th>Float</th><th>Price / source</th></tr></thead><tbody>${inputs}</tbody></table></div>
+  <div class="table-label">Outputs</div>
+  <div class="table-wrap"><table><thead><tr><th>Output skin</th><th>Float</th><th>Probability</th><th>Price / source</th><th>EV contribution</th></tr></thead><tbody>${outputs}</tbody></table></div>
+ </div>`;
+ panel.querySelectorAll('.contract-skin-image').forEach(img=>img.addEventListener('error',()=>img.remove(),{once:true}));
+ panel.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function analyzeWorkspace(workspace,signal,{source=priceSource,validateAlternate=false}={}){
+ const {inventory}=workspace;
+ const data={inventory,prices:activePrices(workspace,source),priceSource:source,floatRule:$('#float-rule').value};
+ if(validateAlternate)data.alternatePrices=activePrices(workspace,source==='csroi'?'steam':'csroi');
+ return post('/api/analyze',data,signal);
 }
 function announceResults(){
- const sources=new Set(Object.values(state.prices).map(q=>q.source));
+ const sources=new Set(Object.values(activePrices()).map(q=>q.source));
  const missing=missingPriceNames().length;
  const status=result.checked&&missing?`${missing} missing ${missing===1?'price':'prices'}`:`${result.best.length} ranked`;
- notice(`${result.checked.toLocaleString()} contracts checked · ${status}. ${sources.has('steam-lowest-listing')?'Steam lowest listings · gross ROI. ':''}${sources.has('steam-history')?'Aggregated Steam history. ':''}${[...sources].some(s=>s!=='steam-lowest-listing')?'Imported prices unverified.':''}`);
+ const pricing=priceSource==='csroi'?'CSROI estimates · gross ROI.':`${sources.has('steam-lowest-listing')?'Steam lowest listings · gross ROI. ':''}${sources.has('steam-history')?'Aggregated Steam history. ':''}${[...sources].some(s=>s!=='steam-lowest-listing')?'Imported prices unverified.':''}`;
+ notice(`${result.checked.toLocaleString()} contracts checked · ${status}. ${pricing}`);
 }
 async function run({announce=true}={}){
  const b=$('#analyze');analyzing=true;b.textContent='Calculating…';updateControls();
  try{
-  result=await analyzeWorkspace(state);refresh();
-  if(announce)announceResults();
+  result=await analyzeWorkspace({...state,inventory:scopedInventory()});
+  if(announce){refresh();announceResults();}
  }catch(e){notice(e.message,true);}finally{analyzing=false;b.textContent='Calculate ROI';updateControls();}
+}
+async function refreshCsroiPrices(selected,controller){
+ const {signal}=controller;
+ try{
+  notice('Downloading CSROI estimates…');
+  const plan=result?.requiredPriceNames?result:await analyzeWorkspace({inventory:selected},signal);
+  const inventoryNames=new Set(selected.map(name));
+  const names=[...new Set([...(plan.requiredPriceNames??plan.missing),...inventoryNames])];
+  const {downloadedAt,quotes}=await post('/api/prices/csroi',{names},signal);
+  const requested=new Set(names);
+  const retained=Object.entries(state.csroiPrices).filter(([name,quote])=>quote.timestamp===downloadedAt&&!requested.has(name));
+  const csroiPrices=Object.fromEntries([...retained,...Object.entries(quotes)]);
+  const analysis=await analyzeWorkspace({inventory:selected,csroiPrices},signal);
+  if(signal.aborted)throw signal.reason;
+  state.csroiPrices=csroiPrices;
+  result=analysis;
+  persist();
+
+  const missing=names.filter(name=>!Object.hasOwn(csroiPrices,name));
+  const missingInputs=missing.filter(name=>inventoryNames.has(name)).length;
+  const missingOutputs=missing.length-missingInputs;
+  notice(`CSROI estimates · ${names.length-missing.length} of ${names.length} quotes available.${missing.length?` Missing ${missingInputs} inventory and ${missingOutputs} output quotes.`:''}${analysis.truncated?' Partial contract search.':''}`,!!missing.length);
+ }catch(error){notice(signal.aborted?'Price refresh stopped.':error.message,true);}
+ finally{priceRefresh=null;updateControls();refresh();}
 }
 $('#refresh-prices').onclick=async()=>{
  if(priceRefresh){priceRefresh.abort();return;}
- if(!state.inventory.length){notice('Import inventory with floats first.',true);return;}
+ if(standalone||inventoryBusy||analyzing||(priceSource==='steam'&&priceRetryAt>Date.now()))return;
+ const selected=scopedInventory();
+ if(!selected.length){notice(state.inventory.length?'No skins match this scope.':'Import inventory with floats first.',true);return;}
  const controller=new AbortController();priceRefresh=controller;
  updateControls();refresh();
- const b=$('#refresh-prices');b.textContent='Stop price refresh';
- let fetched=0,missing=0,reused=0,inventoryRemaining=0,outputRemaining=0,problem='',applied=false,truncated=false;
+ if(priceSource==='csroi')return refreshCsroiPrices(selected,controller);
+ priceRetryAt=0;
+ try{localStorage.removeItem(priceRetryKey);}catch{}
+ const previousPrices=state.prices;
+ let marketCache;
+ let fetched=0,missing=0,reused=0,retained=0,inventoryRemaining=0,outputRemaining=0,problem='',applied=false,truncated=false;
  const remainingText=()=>{
   const inventory=inventoryRemaining===1?'inventory skin quote':'inventory skin quotes';
   const outputs=outputRemaining===1?'trade-up output quote':'trade-up output quotes';
@@ -485,56 +850,132 @@ $('#refresh-prices').onclick=async()=>{
  };
  try{
   notice('Finding input and output prices…');
-  // Empty quotes reveal every needed output name, including already priced ones.
-  const plan=await analyzeWorkspace({inventory:state.inventory,prices:{}},controller.signal);
+  // The last analysis already knows every quote required for this inventory and float rule.
+  const plan=result?.requiredPriceNames?result:await analyzeWorkspace({inventory:selected,prices:{}},controller.signal);
   truncated=plan.truncated;
   // Price the names needed for the first evaluated contracts before other holdings.
-  const inventoryNames=new Set(state.inventory.map(name));
-  const names=[...new Set([...plan.missing,...inventoryNames])];
+  const inventoryNames=new Set(selected.map(name));
+  const names=[...new Set([...(plan.requiredPriceNames??plan.missing),...inventoryNames])];
+  marketCache=rememberMarketQuotes();
+  const lookupTime=Date.now();
+  const lookup=names.filter(name=>!marketCache.has(name)||lookupTime-Date.parse(marketCache.get(name).timestamp)>=reusablePriceAge);
+  if(lookup.length){
+   try{
+    const shared=await post('/api/prices/cached',{names:lookup},controller.signal);
+    const checkedAt=Date.now();
+    for(const name of lookup){
+     const quote=shared[name],cached=marketCache.get(name);
+     if(isRecentSteamQuote(quote,checkedAt)&&(!cached||Date.parse(quote.timestamp)>Date.parse(cached.timestamp)))marketCache.set(name,quote);
+    }
+   }catch(error){if(controller.signal.aborted)throw error;}
+  }
   const time=Date.now();
-  const recent=names.filter(marketName=>{
-   const quote=state.prices[marketName];
-   const age=time-Date.parse(quote?.timestamp);
-   return quote?.source==='steam-lowest-listing'&&age>=0&&age<reusablePriceAge;
-  });
-  state.prices=Object.fromEntries(recent.map(marketName=>[marketName,state.prices[marketName]]));
-  const pending=names.filter(marketName=>!Object.hasOwn(state.prices,marketName));
-  reused=recent.length;
+  const available=new Map();
+  let fillingGaps=false;
+  for(const marketName of names){
+   const saved=state.prices[marketName],cached=marketCache.get(marketName);
+   const recent=isRecentSteamQuote(saved,time);
+   if(!recent)fillingGaps=true;
+   if(recent&&(!cached||Date.parse(saved.timestamp)>=Date.parse(cached.timestamp)))available.set(marketName,saved);
+   else if(cached)available.set(marketName,cached);
+  }
+  // Finish filling gaps before refreshing older quotes from an interrupted run.
+  const reusable=new Set();
+  for(const [marketName,quote] of available){
+   if(fillingGaps||time-Date.parse(quote.timestamp)<reusablePriceAge)reusable.add(marketName);
+  }
+  // Keep usable quotes visible until a replacement quote or an unavailable listing arrives.
+  if(selected===state.inventory)state.prices=Object.fromEntries(available);
+  else{
+   state.prices={...previousPrices};
+   for(const name of names){
+    if(available.has(name))state.prices[name]=available.get(name);
+    else delete state.prices[name];
+   }
+  }
+  const pending=names.filter(marketName=>!reusable.has(marketName));
+  reused=reusable.size;
+  retained=available.size-reused;
   inventoryRemaining=pending.filter(marketName=>inventoryNames.has(marketName)).length;
   outputRemaining=pending.length-inventoryRemaining;
-  result=null;applied=true;persist();refresh();
+  applied=true;persist();refresh();
   for(const marketName of pending){
    notice(`Steam prices · ${fetched} new · ${reused} reused · ${remainingText()}.`);
-   try{state.prices[marketName]=await api('/api/price?name='+encodeURIComponent(marketName),{signal:controller.signal});fetched++;persist();}
-   catch(e){if(controller.signal.aborted||e.status!==404)throw e;missing++;}
+   const query=new URLSearchParams({name:marketName,interval:priceInterval.value});
+   const hadQuote=Object.hasOwn(state.prices,marketName);
+   try{state.prices[marketName]=await api('/api/price?'+query,{signal:controller.signal});fetched++;}
+   catch(e){
+    if(controller.signal.aborted||e.status!==404)throw e;
+    delete state.prices[marketName];
+    if(marketCache.delete(marketName))saveMarketCache(marketCache);
+    missing++;
+   }
+   if(hadQuote)retained--;
+   persist();
    if(inventoryNames.has(marketName))inventoryRemaining--;else outputRemaining--;
   }
- }catch(e){problem=controller.signal.aborted?'Price refresh stopped.':e.message;}
+ }catch(e){
+  if(!controller.signal.aborted&&e.status===429){
+   const delay=Number.isFinite(e.retryAfter)&&e.retryAfter>0?e.retryAfter:120;
+   priceRetryAt=Date.now()+delay*1000;
+   try{localStorage.setItem(priceRetryKey,String(priceRetryAt));}catch{}
+   problem=fetched?'Steam Market pricing paused after a rate limit.':'Steam Market pricing paused after a rate limit before the first new quote. The interval sets the gap between requests.';
+  }else problem=controller.signal.aborted?'Price refresh stopped.':e.message;
+ }
  finally{
-  if(applied){persist();await run({announce:false});}
+  if(applied){
+   const entries=Object.entries(state.prices);
+   const changed=entries.length!==Object.keys(previousPrices).length||entries.some(([name,quote])=>previousPrices[name]!==quote);
+   if(!result||changed)await run({announce:false});
+  }
   const remaining=inventoryRemaining||outputRemaining;
-  const summary=applied?`${fetched} new · ${reused} reused${missing?` · ${missing} unavailable`:''}${remaining?` · ${remainingText()}`:''}.`:'Previous prices retained.';
+  const summary=applied?`${fetched} new · ${reused} reused${retained?` · ${retained} previous quotes kept`:''}${missing?` · ${missing} unavailable`:''}${remaining?` · ${remainingText()}`:''}.`:'Previous prices retained.';
   notice([summary,problem,truncated?'Partial contract search.':''].filter(Boolean).join(' '),!!problem);
-  priceRefresh=null;b.textContent='Refresh Steam prices';updateControls();refresh();
+  priceRefresh=null;updateControls();refresh();
  }
 };
 async function changeInventory(work){
  inventoryBusy=true;updateControls();
  try{await work();}catch(e){notice(e.message,true);}finally{inventoryBusy=false;updateControls();}
 }
-async function applyWorkspace(next){
+async function applyWorkspace(next,{useMarketCache=false}={}){
  next=removeLegacyDemo(next);
- const workspace={inventory:next.inventory,prices:next.prices??{}};
- const analysis=await analyzeWorkspace(workspace);
- state=workspace;result=analysis;$('#filter').value='';persist();refresh();
+ const cache=rememberMarketQuotes();
+ const prices=next.prices??{};
+ const csroiPrices=next.csroiPrices??(useMarketCache?state.csroiPrices:{});
+ const source=next.priceSource??priceSource;
+ const workspace={inventory:next.inventory,prices:useMarketCache?{...Object.fromEntries(cache),...prices}:prices,csroiPrices};
+ const analysis=await analyzeWorkspace(workspace,undefined,{source,validateAlternate:true});
+ if(useMarketCache){
+  const names=new Set([...workspace.inventory.map(name),...(analysis.requiredPriceNames??[]),...Object.keys(prices)]);
+  workspace.prices=Object.fromEntries(Object.entries(workspace.prices).filter(([marketName])=>names.has(marketName)));
+  if(!next.csroiPrices)workspace.csroiPrices=Object.fromEntries(Object.entries(csroiPrices).filter(([name])=>names.has(name)));
+ }
+ priceSource=source;state=workspace;result=analysis;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();updateControls();
  if(next.report){
   const {imported,unsupported,missingFloat,invalidFloat}=next.report;
   const skipped=[unsupported&&`${unsupported} outside the weapon catalog`,missingFloat&&`${missingFloat} without floats`,invalidFloat&&`${invalidFloat} with invalid floats`].filter(Boolean);
-  notice(`Imported ${imported} weapon ${imported===1?'skin':'skins'}.${skipped.length?` Skipped ${skipped.join(', ')}.`:''} Refresh Steam prices next.`);
+  const stored=next.inventory.length-imported;
+  const pricing=priceSource==='csroi'?'CSROI estimates':'Steam prices';
+  notice(`Imported ${imported} weapon ${imported===1?'skin':'skins'}.${stored>0?` Kept ${stored} stored ${stored===1?'skin':'skins'}.`:''}${skipped.length?` Skipped ${skipped.join(', ')}.`:''} Refresh ${pricing} next.`);
  }else announceResults();
 }
 $('#analyze').onclick=run;
-$('#filter').oninput=drawInventory;
+priceSourceSelect.onchange=()=>{
+ const source=priceSourceSelect.value==='csroi'?'csroi':'steam';
+ if(source===priceSource)return;
+ priceSource=source;result=null;notice('');persist();updateControls();refresh();
+ if(state.inventory.length)return run();
+};
+$('#filter').oninput=()=>drawInventory();
+$('#inventory-items').ontoggle=()=>{
+ if($('#inventory-items').open)drawInventory();
+ else $('#inventory-grid').textContent='';
+};
+for(const control of [rarityScope,collectionScope,locationScope])control.onchange=()=>{
+ saveScope();result=null;refresh();
+ if(state.inventory.length)return run();
+};
 $('#float-rule').onchange=()=>{result=null;refresh();notice('Float rule changed. Calculate ROI again.');};
 $('#import').onchange=e=>{
  const f=e.target.files[0];e.target.value='';if(!f)return;
@@ -542,6 +983,23 @@ $('#import').onchange=e=>{
   if(f.size>2_000_000)throw Error('Import is limited to 2 MB.');
   const data=JSON.parse(await f.text());
   await applyWorkspace(data?.format==='counters-steam-floats-v1'?await post('/api/import-steam-floats',data):data);
+ });
+};
+$('#import-storage').onchange=e=>{
+ const file=e.target.files[0];e.target.value='';if(!file)return;
+ return changeInventory(async()=>{
+  if(file.size>2_000_000)throw Error('Storage import is limited to 2 MB.');
+  const content=await file.text();
+  let payload={csv:content};
+  if(/\.json$/i.test(file.name)){
+   try{payload=JSON.parse(content.replace(/^\uFEFF/,''));}catch{throw Error('Invalid storage inventory JSON.');}
+  }
+  const {inventory,report}=await post('/api/import-storage-units',payload);
+  const existing=new Set(state.inventory.map(item=>String(item.assetId)));
+  const added=inventory.filter(item=>!existing.has(item.assetId));
+  if(added.length)await applyWorkspace({...state,inventory:[...state.inventory,...added]},{useMarketCache:true});
+  const skipped=report.unsupported+report.missingFloat+report.invalidFloat;
+  notice(`Added ${added.length} storage ${added.length===1?'skin':'skins'} · ${inventory.length-added.length} already in inventory · ${skipped} unsupported or missing valid floats.`);
  });
 };
 function showBookmarkAddress(){const field=$('#exporter-code-text');field.hidden=false;field.focus();field.select();}
@@ -566,12 +1024,14 @@ async function prepareExporter(){
  catch(e){$('#exporter-status').textContent=e.message;}
 }
 prepareExporter();
-$('#export').onclick=()=>{const data={...state,requiredPriceNames:missingPriceNames()};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='counters-workspace.json';a.click();URL.revokeObjectURL(url);};
+$('#export').onclick=()=>{const data={...workspaceData(),requiredPriceNames:missingPriceNames()};const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='counters-workspace.json';a.click();URL.revokeObjectURL(url);};
 async function loadPublicInventory(steamId){
  notice('Loading weapon skins from your public Steam inventory…');
  try{
   const next=await api('/api/inventory?'+new URLSearchParams({steamId,format:'workspace'}));
-  await applyWorkspace(next);
+  const primaryIds=new Set(next.inventory.map(item=>item.assetId));
+  const stored=state.inventory.filter(item=>item.storageUnit&&!primaryIds.has(String(item.assetId)));
+  await applyWorkspace({...next,inventory:[...next.inventory,...stored]},{useMarketCache:true});
   if(next.report.missingFloat||next.report.invalidFloat)$('#csfloat-setup').open=true;
  }catch(e){
   if(e.status===403||e.status===400)$('#csfloat-setup').open=true;
@@ -605,18 +1065,24 @@ async function reviewCapture(payload){
  $('#steam-review-summary').textContent=`${imported} ${imported===1?'skin':'skins'} ready. Skipped ${unsupported} unsupported, ${missingFloat} without floats, and ${invalidFloat} with invalid floats. Replacing the inventory also clears its prices.`;
  $('#steam-review').hidden=false;
 }
-$('#clear').onclick=()=>{state={inventory:[],prices:{}};result=null;$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
+$('#clear').onclick=()=>{rememberMarketQuotes();state={inventory:[],prices:{},csroiPrices:{}};result=null;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
 try{
- catalog=await api('/api/catalog');
+ skinsById=new Map((await api('/api/catalog')).map(s=>[s.id,s]));
  let saved=null;
  try{saved=localStorage.getItem('counters-workspace');}catch{notice('Session only. Export inventory to save.');}
  if(saved){
   try{
    const parsed=JSON.parse(saved);
    const cleaned=removeLegacyDemo(parsed);
-   const workspace={inventory:cleaned.inventory,prices:cleaned.prices??{}};
-   const analysis=await analyzeWorkspace(workspace);
-   state=workspace;result=workspace.inventory.length?analysis:null;
+   const workspace={inventory:cleaned.inventory,prices:cleaned.prices??{},csroiPrices:cleaned.csroiPrices??{}};
+   const source=cleaned.priceSource??priceSource;
+   const analysis=await analyzeWorkspace(workspace,undefined,{source,validateAlternate:true});
+   priceSource=source;state=workspace;
+   let savedScope={};
+   try{savedScope=JSON.parse(localStorage.getItem(scopeKey))??{};}catch{}
+   updateScopeOptions(savedScope);
+   const selected=scopedInventory();
+   result=state.inventory.length?(selected===state.inventory?analysis:await analyzeWorkspace({...state,inventory:selected})):null;
    if(cleaned!==parsed)persist();
   }
   catch{notice('Saved data could not be restored. Import a JSON file.',true);}

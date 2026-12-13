@@ -227,3 +227,59 @@ test('price refresh retains the cooldown and quote progress across reloads',asyn
  assert.equal(bulkReloaded('#refresh-prices').disabled,true);
  assert.deepEqual(requests,[output,b,b,a,a]);
 });
+
+test('Steam refresh reports the final search status when pricing changes the bounds',async()=>{
+ const catalog=[
+  {id:'input',name:'Fixture input',collection:'test',collectionName:'Test Collection',rarity:2},
+  {id:'output',name:'Fixture output',collection:'test',collectionName:'Test Collection',rarity:3},
+ ];
+ const inventory=Array.from({length:10},(_,index)=>({assetId:String(index+1),skinId:'input',float:.01}));
+ const names=['Fixture input (Factory New)','Fixture output (Factory New)'];
+ const quote={price:2,source:'steam-lowest-listing',currency:'USD',timestamp:new Date().toISOString()};
+ const available=Object.fromEntries(names.map(name=>[name,quote]));
+
+ for(const initiallyTruncated of [true,false]){
+  const storage=new Map([['counters-workspace',JSON.stringify({inventory,prices:{}})]]);
+  const elements=new Map();
+  const analyzed=[];
+  function element(selector){
+   if(!elements.has(selector))elements.set(selector,{
+    value:selector==='#float-rule'?'normalized':'',checked:false,innerHTML:'',classList:{toggle(){}},
+   });
+   return elements.get(selector);
+  }
+  await runInNewContext(`(async()=>{\n${app}\n})()`,{
+   document:{querySelector:element,querySelectorAll:()=>[]},
+   location:new URL('http://127.0.0.1:3000/'),URL,URLSearchParams,AbortController,
+   localStorage:{
+    getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key),
+   },
+   async fetch(path,options){
+    if(path==='/api/catalog')return Response.json(catalog);
+    if(path==='/api/prices/cached')return Response.json(available);
+    assert.equal(path,'/api/analyze');
+    const {prices}=JSON.parse(options.body);
+    const missing=names.filter(name=>!Object.hasOwn(prices,name));
+    const truncated=missing.length?initiallyTruncated:!initiallyTruncated;
+    analyzed.push(truncated);
+    return Response.json({
+     best:[],checked:1,incomplete:Number(missing.length>0),missing,truncated,
+     pruned:missing.length||truncated?'0':'10',requiredPriceNames:names,
+    });
+   },
+  });
+  assert.equal(element('#search-label').textContent,'Awaiting prices');
+  await element('#refresh-prices').onclick();
+  assert.deepEqual(analyzed,[initiallyTruncated,!initiallyTruncated]);
+  const label=element('#search-label').textContent;
+  const notice=element('#notice').textContent;
+  assert.match(notice,/0 new · 2 reused/);
+  if(initiallyTruncated){
+   assert.equal(label,'Exact rankings · bounded search');
+   assert.doesNotMatch(notice,/Partial contract search/);
+  }else{
+   assert.equal(label,'Sampled rankings');
+   assert.match(notice,/Partial contract search/);
+  }
+ }
+});

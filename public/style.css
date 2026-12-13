@@ -124,6 +124,20 @@
   min-width: 0;
   max-width: min(260px, 65vw);
 }
+.output-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.output-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--green);
+}
 :is([data-rarity="0"], #scope-rarity:has(option[data-rarity="0"]:checked)) { --rarity-color: #b0c3d9; }
 :is([data-rarity="1"], #scope-rarity:has(option[data-rarity="1"]:checked)) { --rarity-color: #5e98d9; }
 :is([data-rarity="2"], #scope-rarity:has(option[data-rarity="2"]:checked)) { --rarity-color: #4b69ff; }

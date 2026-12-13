@@ -48,7 +48,7 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==='POST'&&url.pathname==='/api/analyze'){
   const b=await body(req);const items=validateInventory(b.inventory,catalog);const quotes=validateAnalysisQuotes(b);
   if(!['normalized','legacy'].includes(b.floatRule))throw Error('Choose a supported float rule.');
-  return send(res,200,analyze(items,catalog,quotes,{floatRule:b.floatRule,fee:0}));
+  return send(res,200,analyze(items,catalog,quotes,{floatRule:b.floatRule,disableStatTrak:b.disableStatTrak,fee:0}));
  }
  if(req.method==='POST'&&url.pathname==='/api/prices/cached'){
   const names=supportedPriceNames((await body(req)).names);

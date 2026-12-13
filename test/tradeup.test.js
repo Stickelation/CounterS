@@ -58,7 +58,7 @@ test('a group over the previous limit can be searched exhaustively',()=>{
  assert.equal(r.truncated,false);
  assert.equal(r.best.length,10);
 });
-test('a million-contract search samples late assets and covers smaller eligible groups',()=>{
+test('a million-contract search samples late assets and can reserve its budget for standard items',()=>{
  const large=Array.from({length:200},(_,n)=>({...items[0],assetId:String(n),float:n===199?.2:.1}));
  const small=items.map((item,n)=>({...item,skinId:'a',assetId:`stat-${n}`,stattrak:true}));
  const allQuotes={...quotes,'a (Field-Tested)':quote(.25),'StatTrak™ a (Minimal Wear)':quote(1),
@@ -68,7 +68,20 @@ test('a million-contract search samples late assets and covers smaller eligible 
  assert.equal(r.truncated,true);
  assert.equal(r.incomplete,0);
  assert.equal(r.best.length,10);
+ assert.equal(r.eligible,large.length+small.length);
  assert.ok(r.best[0].inputs.every(item=>item.stattrak));
  assert.ok(r.best[1].inputs.some(item=>item.assetId==='199'));
  assert.equal(new Set(r.best.map(c=>c.inputs.map(i=>i.assetId).join(','))).size,10);
+
+ const standard=analyze([...large,...small],catalog,allQuotes,{disableStatTrak:true});
+ assert.equal(standard.checked,1_000_000);
+ assert.equal(standard.truncated,true);
+ assert.equal(standard.incomplete,0);
+ assert.equal(standard.eligible,large.length);
+ assert.equal(standard.best.length,10);
+ assert.ok(standard.best.every(contract=>contract.inputs.every(item=>!item.stattrak)));
+ assert.ok(standard.best[0].inputs.some(item=>item.assetId==='199'));
+ assert.deepEqual(new Set(standard.requiredPriceNames),new Set([
+  'a (Minimal Wear)','a (Field-Tested)','a1 (Minimal Wear)','a2 (Minimal Wear)',
+ ]));
 });

@@ -21,7 +21,13 @@ Apply these requirements to every CounterS development task.
 
 The authorized non-Steam pricing request is a credential-free server-side GET to `https://csroi.com/pricing.json`. Keep the URL fixed, reject redirects, and do not send inventory or query data to this endpoint.
 
-Use descriptive feature/<short-name> branches for individual features. The owner explicitly approves pushing completed, tested features to this GitHub repository. After Tester verifies each feature, push its branch and verify the remote commit. Group related verified features into the next V1.x version branch, test the merged version, then push and verify it. Obtain separate approval for main or history rewrites.
+## Release workflow
+
+Assign a dedicated Git release agent to coordinate directly with feature agents and Tester. Use a descriptive `feature/<short-name>` branch for each feature. Feature agents report completed changes to the release agent. Tester reports the exact revision or working tree tested, test results and any blockers directly to the release agent.
+
+The owner explicitly approves publishing completed, tested features and their verified version branches to this GitHub repository. After Tester signs off, the release agent reviews staged changes for secrets, commits the tested files, pushes the feature branch and verifies its remote commit ID. If the files change after testing, request another check from Tester before publishing.
+
+The release agent groups related verified features into a new version branch, merges them there and asks Tester to verify the combined version. After sign-off, push the version branch and verify the remote commit ID and merged feature history. Obtain separate approval for changes to `main` or history rewrites.
 
 Assign a dedicated subagent named Tester to independently check new features. Have Tester give the implementing agent a reproducible case for each failure and rerun it after the fix.
 

@@ -84,7 +84,7 @@ Imported quotes support `steam-last-sale` for a user-supplied last-sale assertio
 
 Use **Rarity** and **Location** above the pricing controls to limit both live pricing and contract search. Selections combine, and the app shows how many skins are in scope. Rankings appear after all selected skins and evaluated outputs have quotes. The filters are retained across page reloads.
 
-Check **Disable StatTrak** in **Outputs** to recalculate using standard skins only and omit StatTrak inputs and outputs in future price refreshes. StatTrak skins and their saved quotes stay available in the inventory. The checkbox is initially clear, and CounterS remembers your choice.
+Check **Disable StatTrak** in **Outputs** to switch instantly to standard-only rankings. Mixed inventories prepare both searches, each with a separate one-million-contract budget. Price refreshes cover both views. Switching uses the prepared results without requesting prices or running another search. CounterS remembers your choice.
 
 The analyzer ranks physical 10-item combinations within eligible rarity/StatTrak groups by gross expected ROI and returns the top ten. It checks up to 1,000,000 combinations. When the search exceeds that budget, it checks smaller groups in full when they fit their share and samples combinations throughout larger groups. Partial searches can miss higher-ROI contracts.
 

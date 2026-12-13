@@ -28,6 +28,12 @@ In the running app, enter your 17-digit SteamID64 and click **Load public invent
 
 Open **Add skin manually**, select a weapon finish from the catalog, and enter its exact float within the skin's supported range. Check **StatTrak** for a supported StatTrak variant and click **Add skin** to append it to the workspace. Manual entry works in the running app and standalone HTML. You can use it to include individual skins when an inventory is private or Steam omits the item's float.
 
+### Add skins from a Storage Unit
+
+In the running app, open **Add storage unit** and enter the SteamID64 for your public inventory. Enter an optional unit label and click **Save baseline** before retrieving items. Keep the tab open while you use **Retrieve Items** on that Storage Unit in CS2. Once those items appear in your public inventory, click **Scan retrieved skins**.
+
+Review the newly visible weapon skins with exact floats. Select only the skins you retrieved, then click **Add selected**. You can scan again if Steam has yet to show the items. CounterS appends the selected skins with the unit label and keeps your current inventory and quotes. Public inventory refreshes retain saved manual entries and storage labels.
+
 ### Workspace backup
 
 Use **Export inventory** to save the workspace and any quotes. In the standalone HTML, **Import workspace** opens a CounterS workspace JSON file and replaces the current workspace. CounterS supports up to 2,000 skins and limits standalone imports to 2 MB. Floats must be numbers within the skin's supported range, asset IDs must identify distinct physical skins, and `prices` is optional.

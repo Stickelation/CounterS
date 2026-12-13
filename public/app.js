@@ -20,6 +20,8 @@ let skinsById=new Map(),state={inventory:[],prices:{},csroiPrices:{}},result=nul
 let priceSource='steam';
 let inventoryBusy=true,analyzing=false;
 let priceRetryAt=0,priceRetryTimer;
+let storageScan=null;
+$('#storage-unit-setup').hidden=standalone;
 try{statTrakControl.checked=localStorage.getItem(statTrakSettingKey)==='true';}catch{}
 if(standalone){
  $('#refresh-prices').textContent='Prices (server required)';
@@ -40,6 +42,7 @@ function updateControls(){
  priceSourceSelect.value=priceSource;
  priceSourceSelect.disabled=busy;
  for(const selector of ['#steam-id','#connect'])$(selector).disabled=standalone||busy;
+ if(!standalone)updateStorageControls(busy);
  updatePriceControl();
 }
 function updatePriceControl(){
@@ -521,12 +524,129 @@ $('#manual-form').onsubmit=e=>{
  });
 };
 $('#export').onclick=()=>{const data={...workspaceData(),requiredPriceNames:missingPriceNames()};const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='counters-workspace.json';a.click();URL.revokeObjectURL(url);};
+function updateStorageControls(busy){
+ const started=storageScan!==null;
+ const candidates=storageScan?.candidates.size??0;
+ const selected=storageScan?.selected.size??0;
+ for(const id of ['#storage-steam-id','#storage-unit-label','#storage-start'])$(id).disabled=busy||started;
+ $('#storage-start').hidden=started;
+ for(const id of ['#storage-scan','#storage-cancel']){
+  $(id).hidden=!started;
+  $(id).disabled=busy||!started;
+ }
+ $('#storage-review').hidden=!candidates;
+ $('#storage-add').disabled=busy||!selected;
+ const selectAll=$('#storage-select-all');
+ selectAll.checked=candidates>0&&selected===candidates;
+ selectAll.indeterminate=selected>0&&selected<candidates;
+}
+function storageNotice(message,error=false){
+ const status=$('#storage-status');
+ status.textContent=message;status.hidden=!message;status.classList.toggle('error',error);
+}
+function storageOperation(work){
+ if(standalone||inventoryBusy||analyzing||priceRefresh)return;
+ return changeInventory(async()=>{
+  try{await work();}catch(error){storageNotice(error.message,true);}
+ });
+}
+async function storageSnapshot(steamId){
+ const {items}=await api('/api/inventory?'+new URLSearchParams({steamId}));
+ if(!Array.isArray(items))throw Error('Steam inventory snapshot is unavailable. Try again.');
+ return items;
+}
+function resetStorageScan(){
+ storageScan=null;
+ $('#storage-candidates').innerHTML='';
+ updateControls();
+}
+if(!standalone){
+ $('#storage-unit-setup').ontoggle=()=>{
+  const steamId=$('#storage-steam-id');
+  if(!steamId.value)steamId.value=$('#steam-id').value??'';
+ };
+ $('#storage-scan-form').onsubmit=event=>{
+  event.preventDefault();
+  if(storageScan)return;
+  return storageOperation(async()=>{
+   const steamId=$('#storage-steam-id').value.trim();
+   if(!/^\d{17}$/.test(steamId))throw Error('Enter a 17-digit SteamID64.');
+   const label=$('#storage-unit-label').value.trim().slice(0,120)||'Storage unit';
+   storageNotice('Saving a snapshot of the public inventory…');
+   const items=await storageSnapshot(steamId);
+   storageScan={steamId,label,baseline:new Set(items.map(item=>item.assetId)),candidates:new Map(),selected:new Set()};
+   storageNotice('Baseline saved. Use Retrieve Items in CS2, then scan the retrieved skins here.');
+  });
+ };
+ $('#storage-scan').onclick=()=>storageOperation(async()=>{
+  if(!storageScan)return;
+  const {steamId,label,baseline,candidates,selected}=storageScan;
+  candidates.clear();selected.clear();
+  $('#storage-candidates').innerHTML='';
+  updateControls();
+  storageNotice('Scanning the same public inventory…');
+  const items=await storageSnapshot(steamId);
+  const existing=new Set(state.inventory.map(item=>String(item.assetId)));
+  let missingFloats=0;
+  for(const row of items){
+   if(typeof row.assetId!=='string'||!/^\d{1,30}$/.test(row.assetId)||baseline.has(row.assetId)||existing.has(row.assetId)||candidates.has(row.assetId))continue;
+   const finish=skin(row);
+   if(!finish)continue;
+   if(!Number.isFinite(row.float)||row.float<finish.min||row.float>finish.max){
+    missingFloats++;
+    continue;
+   }
+   const item={assetId:row.assetId,skinId:row.skinId,float:row.float,stattrak:row.stattrak===true,souvenir:row.souvenir===true,
+    floatSource:'steam-asset-property',storageUnit:label};
+   candidates.set(item.assetId,item);
+  }
+  $('#storage-candidates').innerHTML=[...candidates.values()].map(item=>
+   `<label class="storage-candidate"><input type="checkbox" name="storage-skin" value="${esc(item.assetId)}"><span>${esc(name(item))}<small>Float ${esc(item.float)}</small></span></label>`
+  ).join('');
+  const found=candidates.size;
+  const message=found?`Found ${found} new ${found===1?'skin':'skins'}. Select the skins retrieved from the storage unit.`:
+   'No new skins with exact floats found. Check that the retrieved items are visible in Steam, then scan again.';
+  storageNotice(message+(missingFloats?` Skipped ${missingFloats} without valid floats.`:''));
+ });
+ $('#storage-candidates').onchange=({target})=>{
+  if(target.name!=='storage-skin'||!storageScan?.candidates.has(target.value))return;
+  if(target.checked)storageScan.selected.add(target.value);else storageScan.selected.delete(target.value);
+  updateControls();
+ };
+ $('#storage-select-all').onchange=event=>{
+  if(!storageScan)return;
+  const checked=event.target.checked;
+  storageScan.selected=new Set(checked?storageScan.candidates.keys():[]);
+  for(const input of $('#storage-candidates').querySelectorAll('input[name="storage-skin"]'))input.checked=checked;
+  updateControls();
+ };
+ $('#storage-cancel').onclick=()=>{
+  resetStorageScan();
+  storageNotice('');
+ };
+ $('#storage-add').onclick=()=>storageOperation(async()=>{
+  if(!storageScan)return;
+  const {candidates,selected}=storageScan;
+  if(!selected.size)return;
+  const existing=new Set(state.inventory.map(item=>String(item.assetId)));
+  const added=[...selected].filter(id=>!existing.has(id)).map(id=>candidates.get(id));
+  if(added.length)await applyWorkspace({...state,inventory:[...state.inventory,...added]});
+  resetStorageScan();
+  $('#storage-unit-label').value='';
+  storageNotice(`Added ${added.length} storage ${added.length===1?'skin':'skins'}.`);
+ });
+}
 async function loadPublicInventory(steamId){
  notice('Loading weapon skins from your public Steam inventory…');
  const next=await api('/api/inventory?'+new URLSearchParams({steamId,format:'workspace'}));
- const primaryIds=new Set(next.inventory.map(item=>item.assetId));
- const stored=state.inventory.filter(item=>item.storageUnit&&!primaryIds.has(String(item.assetId)));
- await applyWorkspace({...next,inventory:[...next.inventory,...stored]},{useMarketCache:true});
+ const previousById=new Map(state.inventory.map(item=>[String(item.assetId),item]));
+ const loaded=next.inventory.map(item=>{
+  const storageUnit=previousById.get(item.assetId)?.storageUnit;
+  return storageUnit?{...item,storageUnit}:item;
+ });
+ const loadedIds=new Set(loaded.map(item=>item.assetId));
+ const saved=state.inventory.filter(item=>(item.storageUnit||String(item.assetId).startsWith('manual-'))&&!loadedIds.has(String(item.assetId)));
+ await applyWorkspace({...next,inventory:[...loaded,...saved]},{useMarketCache:true});
 }
 $('#steam-id-form').onsubmit=e=>{
  e.preventDefault();return changeInventory(()=>loadPublicInventory($('#steam-id').value.trim()));

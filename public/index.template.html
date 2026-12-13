@@ -17,6 +17,25 @@
       <input id="steam-id" placeholder="17-digit SteamID64" aria-label="SteamID64" inputmode="numeric" pattern="[0-9]{17}" required>
       <button id="connect" class="primary">Load public inventory by SteamID</button>
     </form>
+    <details id="storage-unit-setup" class="setup optional-input" hidden>
+      <summary>Add storage unit</summary>
+      <p>Save a baseline before using Retrieve Items in CS2. Scan again after the skins appear in your public Steam inventory.</p>
+      <form id="storage-scan-form" class="actions">
+        <input id="storage-steam-id" placeholder="17-digit SteamID64" aria-label="Storage inventory SteamID64" inputmode="numeric" pattern="[0-9]{17}" required>
+        <input id="storage-unit-label" placeholder="Storage unit label (optional)" aria-label="Storage unit label" maxlength="120">
+        <button id="storage-start" class="secondary">Save baseline</button>
+        <button id="storage-scan" type="button" class="secondary" hidden>Scan retrieved skins</button>
+        <button id="storage-cancel" type="button" class="secondary" hidden>Cancel scan</button>
+      </form>
+      <p id="storage-status" class="notice" role="status" hidden></p>
+      <div id="storage-review" hidden>
+        <div class="actions storage-review-actions">
+          <label><input id="storage-select-all" type="checkbox"> Select all</label>
+          <button id="storage-add" type="button" class="primary">Add selected</button>
+        </div>
+        <div id="storage-candidates" class="storage-candidates" tabindex="0" role="group" aria-label="Retrieved skins"></div>
+      </div>
+    </details>
     <details class="setup" id="manual-entry">
       <summary>Add skin manually</summary>
       <form id="manual-form" class="actions">

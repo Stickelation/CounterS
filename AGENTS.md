@@ -21,7 +21,7 @@ Apply these requirements to every CounterS development task.
 
 The authorized non-Steam pricing request is a credential-free server-side GET to `https://csroi.com/pricing.json`. Keep the URL fixed, reject redirects, and do not send inventory or query data to this endpoint.
 
-Keep substantial changes on a dedicated Git branch. Get explicit approval before pushing to GitHub.
+Use descriptive feature/<short-name> branches for individual features. The owner explicitly approves pushing completed, tested features to this GitHub repository. After Tester verifies each feature, push its branch and verify the remote commit. Group related verified features into the next V1.x version branch, test the merged version, then push and verify it. Obtain separate approval for main or history rewrites.
 
 Assign a dedicated subagent named Tester to independently check new features. Have Tester give the implementing agent a reproducible case for each failure and rerun it after the fix.
 

@@ -50,7 +50,7 @@ test('Steam Retry-After seconds and HTTP dates delay uncached requests while cac
   time+=1_000;assert.equal((await get('B')).price,2);assert.equal(calls,3);
  }
 });
-test('uncached requests start four seconds apart and slow down after rate limits',async()=>{
+test('uncached requests start five seconds apart and slow down after rate limits',async()=>{
  let time=0;
  const calls=[];
  const get=createLowestListingProvider({
@@ -67,10 +67,10 @@ test('uncached requests start four seconds apart and slow down after rate limits
  await get('D');await get('E');
  await assert.rejects(get('F'),e=>e.retryAfter===120);
  time+=120_000;
- await get('G');await get('H',{pacing:3000});await get('I',{pacing:5000});
- assert.deepEqual(calls,[0,4000,8000,128000,134000,140000,260000,269000,278000]);
+ await get('G');await get('H');await get('I');
+ assert.deepEqual(calls,[0,5000,10000,130000,137500,145000,265000,276250,287500]);
 });
-test('the selected pricing interval applies to uncached quotes',async()=>{
+test('cached quotes do not add a new request interval',async()=>{
  let time=0;
  const calls=[];
  const get=createLowestListingProvider({
@@ -82,11 +82,11 @@ test('the selected pricing interval applies to uncached quotes',async()=>{
   },
  });
  await get('A');
- await get('B',{pacing:5000});
- await get('B',{pacing:3000});
- await get('C',{pacing:3000});
+ await get('B');
+ await get('B');
+ await get('C');
  await get('D');
- assert.deepEqual(calls,[0,5000,8000,12000]);
+ assert.deepEqual(calls,[0,5000,10000,15000]);
 });
 test('unavailable listings are remembered briefly without becoming prices',async()=>{
  let time=100000,calls=0;

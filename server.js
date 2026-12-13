@@ -86,9 +86,7 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'&&url.pathname==='/api/price'){
   const name=url.searchParams.get('name');
   if(!skinForName(name))return send(res,400,{error:'Enter the market name of a supported weapon skin.'});
-  const seconds=Number(url.searchParams.get('interval'));
-  const pacing=[3,4,5].includes(seconds)?seconds*1000:undefined;
-  return send(res,200,await lowestListing(name,{pacing}));
+  return send(res,200,await lowestListing(name));
  }
  if(req.method!=='GET')return send(res,405,{error:'Method not allowed.'});
  const files={'/':'index.template.html','/app.js':'app.js','/style.css':'style.css','/steam-export.js':'steam-export.js'};

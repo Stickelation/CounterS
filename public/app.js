@@ -11,6 +11,8 @@ const priceRetryKey='counters-price-retry-at';
 const marketCacheKey='counters-market-quotes';
 const priceSourceSelect=$('#price-source');
 const scopeKey='counters-search-scope';
+const statTrakSettingKey='counters-disable-stattrak';
+const statTrakControl=$('#disable-stattrak');
 const inventoryDisplayKey='counters-inventory-display';
 const inventoryCollator=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
 const rarityNames=['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified','Covert'];
@@ -22,6 +24,7 @@ let skinsById=new Map(),state={inventory:[],prices:{},csroiPrices:{}},result=nul
 let priceSource='steam';
 let inventoryBusy=true,analyzing=false,linkedSteamId=null,pendingCapture=null;
 let priceRetryAt=0,priceRetryTimer;
+try{statTrakControl.checked=localStorage.getItem(statTrakSettingKey)==='true';}catch{}
 if(standalone){
  $('#refresh-prices').textContent='Prices (server required)';
  $('#refresh-prices').title='Open the running CounterS app to fetch prices. Import price quotes to calculate ROI in this preview.';
@@ -42,6 +45,7 @@ function updateControls(){
  const busy=inventoryBusy||analyzing||Boolean(priceRefresh);
  for(const selector of ['#analyze','#import','#import-storage','#float-rule','#clear','#steam-accept'])$(selector).disabled=busy;
  for(const control of [rarityScope,locationScope])control.disabled=busy;
+ statTrakControl.disabled=busy;
  priceSourceSelect.value=priceSource;
  priceSourceSelect.disabled=busy;
  for(const selector of ['#steam-sign-in','#steam-reload','#steam-id','#connect'])$(selector).disabled=standalone||busy;
@@ -144,9 +148,12 @@ function rememberMarketQuotes(){
  saveMarketCache(cache);
  return cache;
 }
+function priceableInventory(inventory=scopedInventory()){
+ return statTrakControl.checked?inventory.filter(item=>!item.stattrak):inventory;
+}
 function missingPriceNames(inventory=scopedInventory()){
  const prices=activePrices();
- return [...new Set([...inventory.map(name),...(result?.missing??[])])].filter(marketName=>!Object.hasOwn(prices,marketName));
+ return [...new Set([...priceableInventory(inventory).map(name),...(result?.missing??[])])].filter(marketName=>!Object.hasOwn(prices,marketName));
 }
 function inventoryCategory(item,finish,group){
  switch(group){
@@ -240,7 +247,8 @@ function drawResults(missing){
  $('#details').innerHTML='';
  if(priceRefresh){$('#results').innerHTML='<p class="empty">Rankings appear once pricing is complete.</p>';return;}
  if(state.inventory.length&&!scopedInventory().length){$('#results').innerHTML='<p class="empty">No skins match this scope.</p>';return;}
- if(!result){$('#results').innerHTML='<p class="empty">Load an inventory to calculate ROI.</p>';return;}
+ if(state.inventory.length&&statTrakControl.checked&&!priceableInventory().length){$('#results').innerHTML='<p class="empty">No standard skins match this scope.</p>';return;}
+ if(!result){$('#results').innerHTML=`<p class="empty">${analyzing?'Calculating ROI…':'Load an inventory to calculate ROI.'}</p>`;return;}
  if(result.checked&&missing.length){
   const source=priceSource==='csroi'?'CSROI estimates':'Steam prices';
   $('#results').innerHTML=`<p class="warning">Waiting for ${missing.length} ${missing.length===1?'price':'prices'} before ranking contracts. Refresh ${source} or export the missing price names.</p>`;
@@ -281,7 +289,7 @@ function details(c){
 }
 function analyzeWorkspace(workspace,signal,{source=priceSource,validateAlternate=false}={}){
  const {inventory}=workspace;
- const data={inventory,prices:activePrices(workspace,source),priceSource:source,floatRule:$('#float-rule').value};
+ const data={inventory,prices:activePrices(workspace,source),priceSource:source,floatRule:$('#float-rule').value,disableStatTrak:statTrakControl.checked};
  if(validateAlternate)data.alternatePrices=activePrices(workspace,source==='csroi'?'steam':'csroi');
  return post('/api/analyze',data,signal);
 }
@@ -308,7 +316,8 @@ async function refreshCsroiPrices(selected,controller){
   const names=[...new Set([...(plan.requiredPriceNames??plan.missing),...inventoryNames])];
   const {downloadedAt,quotes}=await post('/api/prices/csroi',{names},signal);
   const requested=new Set(names);
-  const retained=Object.entries(state.csroiPrices).filter(([name,quote])=>quote.timestamp===downloadedAt&&!requested.has(name));
+  const retained=Object.entries(state.csroiPrices).filter(([name,quote])=>!requested.has(name)&&
+   (quote.timestamp===downloadedAt||(statTrakControl.checked&&name.startsWith('StatTrak™ '))));
   const csroiPrices=Object.fromEntries([...retained,...Object.entries(quotes)]);
   const analysis=await analyzeWorkspace({inventory:selected,csroiPrices},signal);
   if(signal.aborted)throw signal.reason;
@@ -326,8 +335,12 @@ async function refreshCsroiPrices(selected,controller){
 $('#refresh-prices').onclick=async()=>{
  if(priceRefresh){priceRefresh.abort();return;}
  if(standalone||inventoryBusy||analyzing||(priceSource==='steam'&&priceRetryAt>Date.now()))return;
- const selected=scopedInventory();
- if(!selected.length){notice(state.inventory.length?'No skins match this scope.':'Import inventory with floats first.',true);return;}
+ const scoped=scopedInventory();
+ const selected=priceableInventory(scoped);
+ if(!selected.length){
+  notice(scoped.length?'No standard skins match this scope.':state.inventory.length?'No skins match this scope.':'Import inventory with floats first.',true);
+  return;
+ }
  const controller=new AbortController();priceRefresh=controller;
  updateControls();refresh();
  if(priceSource==='csroi')return refreshCsroiPrices(selected,controller);
@@ -454,6 +467,14 @@ async function applyWorkspace(next,{useMarketCache=false}={}){
  }else announceResults();
 }
 $('#analyze').onclick=run;
+statTrakControl.onchange=()=>{
+ try{localStorage.setItem(statTrakSettingKey,String(statTrakControl.checked));}catch{}
+ result=null;
+ notice('');
+ const analysis=state.inventory.length?run():undefined;
+ refresh();
+ return analysis;
+};
 priceSourceSelect.onchange=()=>{
  const source=priceSourceSelect.value==='csroi'?'csroi':'steam';
  if(source===priceSource)return;

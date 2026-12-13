@@ -80,13 +80,23 @@ The server exposes public weapon inventory retrieval (`/api/inventory?steamId=..
 
 Imported quotes support `steam-last-sale` for a user-supplied last-sale assertion and `steam-history` for aggregated sale history. Imported quotes are not independently verified. Quotes older than 24 hours are marked stale in details; staleness is not an automatic exclusion. All quotes are USD; no exchange conversion is performed. ROI ignores sticker premiums, float premiums, market depth, and execution slippage.
 
+## Benchmark contract search
+
+Start the local server on port 3000. From a second terminal in the repository root, run `node scripts/benchmark-search.js <SteamID64> steam` with a public 17-digit SteamID64 in place of the placeholder. The default `steam` mode reads the server's cached quotes, so refresh Steam prices in the app first. Use `csroi` as the final argument to benchmark the bulk estimates instead. Both modes request a fresh public inventory and exclude manual entries and stored items that are hidden on Steam.
+
+The script times the combined and standard-only searches in milliseconds, excluding inventory and price retrieval. It reports how many combinations were checked or pruned, any missing prices, and whether the search hit its limit. For each eligible rarity and StatTrak group with at least 26 priced skins, it compares up to three 26-item subsets against exhaustive rankings. Each subset has 5,311,735 possible contracts.
+
+`hits` counts matching top-ten ROI values across `slots` comparisons, including ties. `perfect` counts subsets with all ten matches. Subsets missing output quotes are skipped. The script exits with an error if no subset qualifies or if an exact result disagrees with the exhaustive calculation. Subset agreement measures ranking quality on those samples only.
+
 ## Search scope and float rules
 
 Use **Rarity** and **Location** above the pricing controls to limit both live pricing and contract search. Selections combine, and the app shows how many skins are in scope. Rankings appear after all selected skins and evaluated outputs have quotes. The filters are retained across page reloads.
 
-Check **Disable StatTrak** in **Outputs** to switch instantly to standard-only rankings. Mixed inventories prepare both searches, each with a separate one-million-contract budget. Price refreshes cover both views. Switching uses the prepared results without requesting prices or running another search. CounterS remembers your choice.
+Check **Disable StatTrak** in **Outputs** to switch instantly to standard-only rankings. Mixed inventories prepare both searches, each with a separate three-million-contract budget. Price refreshes cover both views. Switching uses the prepared results without requesting prices or running another search. CounterS remembers your choice.
 
-The analyzer ranks physical 10-item combinations within eligible rarity/StatTrak groups by gross expected ROI and returns the top ten. It checks up to 1,000,000 combinations. When the search exceeds that budget, it checks smaller groups in full when they fit their share and samples combinations throughout larger groups. Partial searches can miss higher-ROI contracts.
+The analyzer ranks physical 10-item combinations within eligible rarity/StatTrak groups by gross expected ROI and returns the top ten. Each view scores up to 3,000,000 combinations. A group is searched exhaustively when its combinations fit within its share of the budget. With inventory, settings and quotes held fixed, increasing the budget preserves or improves the best ROI values found. Larger searches prioritize promising input prices and floats and skip branches only when an upper bound rules them out of the top ten. **Exact rankings** means all eligible combinations were scored or safely ruled out for the selected prices and float rule. **Sampled rankings** means the budget ran out and better contracts may exist. The number scored is not a probability of finding the true top ten.
+
+Price planning covers the range of possible output floats and may request extra wear tiers between the extremes. A missing output quote only blocks rankings when a scored contract reaches that tier.
 
 Normalized mode averages `(input float − input skin min) / (input skin max − input skin min)` then calculates `output min + average × (output max − output min)`. Legacy mode uses the raw average input float instead. The UI exposes the choice; confirm current CS2 mechanics against the live game before trading. Standard contracts only: five-Covert knife/glove contracts are not implemented. This is an analysis tool and does not execute trades or contracts.
 

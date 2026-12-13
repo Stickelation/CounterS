@@ -959,11 +959,19 @@ function details(c){
  panel.querySelectorAll('.contract-skin-image').forEach(img=>img.addEventListener('error',()=>img.remove(),{once:true}));
  panel.scrollIntoView({behavior:'smooth',block:'start'});
 }
-function analyzeWorkspace(workspace,signal,{source=priceSource,validateAlternate=false}={}){
+async function analyzeWorkspace(workspace,signal,{source=priceSource,validateAlternate=false}={}){
  const {inventory}=workspace;
- const data={inventory,prices:activePrices(workspace,source),priceSource:source,floatRule:$('#float-rule').value,disableStatTrak:statTrakControl.checked};
+ const data={inventory,prices:activePrices(workspace,source),priceSource:source,floatRule:$('#float-rule').value,disableStatTrak:false};
  if(validateAlternate)data.alternatePrices=activePrices(workspace,source==='csroi'?'steam':'csroi');
- return post('/api/analyze',data,signal);
+ const all=await post('/api/analyze',data,signal);
+ if(!inventory.some(item=>item.stattrak))return all;
+ const standard=await post('/api/analyze',{...data,disableStatTrak:true},signal);
+ const requiredPriceNames=[...new Set([...all.requiredPriceNames,...standard.requiredPriceNames])];
+ return selectedView({all,standard,requiredPriceNames});
+}
+function selectedView(views){
+ const active=statTrakControl.checked?views.standard:views.all;
+ return {...active,views,requiredPriceNames:views.requiredPriceNames};
 }
 function announceResults(){
  const sources=new Set(Object.values(activePrices()).map(q=>q.source));
@@ -988,8 +996,7 @@ async function refreshCsroiPrices(selected,controller){
   const names=[...new Set([...(plan.requiredPriceNames??plan.missing),...inventoryNames])];
   const {downloadedAt,quotes}=await post('/api/prices/csroi',{names},signal);
   const requested=new Set(names);
-  const retained=Object.entries(state.csroiPrices).filter(([name,quote])=>!requested.has(name)&&
-   (quote.timestamp===downloadedAt||(statTrakControl.checked&&name.startsWith('StatTrak™ '))));
+  const retained=Object.entries(state.csroiPrices).filter(([name,quote])=>!requested.has(name)&&quote.timestamp===downloadedAt);
   const csroiPrices=Object.fromEntries([...retained,...Object.entries(quotes)]);
   const analysis=await analyzeWorkspace({inventory:selected,csroiPrices},signal);
   if(signal.aborted)throw signal.reason;
@@ -1007,10 +1014,9 @@ async function refreshCsroiPrices(selected,controller){
 $('#refresh-prices').onclick=async()=>{
  if(priceRefresh){priceRefresh.abort();return;}
  if(standalone||inventoryBusy||analyzing||(priceSource==='steam'&&priceRetryAt>Date.now()))return;
- const scoped=scopedInventory();
- const selected=priceableInventory(scoped);
+ const selected=scopedInventory();
  if(!selected.length){
-  notice(scoped.length?'No standard skins match this scope.':state.inventory.length?'No skins match this scope.':'Import inventory with floats first.',true);
+  notice(state.inventory.length?'No skins match this scope.':'Import inventory with floats first.',true);
   return;
  }
  const controller=new AbortController();priceRefresh=controller;
@@ -1141,11 +1147,9 @@ async function applyWorkspace(next,{useMarketCache=false}={}){
 $('#analyze').onclick=run;
 statTrakControl.onchange=()=>{
  try{localStorage.setItem(statTrakSettingKey,String(statTrakControl.checked));}catch{}
- result=null;
- notice('');
- const analysis=state.inventory.length?run():undefined;
+ if(result?.views)result=selectedView(result.views);
  refresh();
- return analysis;
+ if(result)announceResults();
 };
 priceSourceSelect.onchange=()=>{
  const source=priceSourceSelect.value==='csroi'?'csroi':'steam';

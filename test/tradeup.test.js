@@ -21,6 +21,23 @@ test('missing one possible output quote excludes the entire contract',()=>{
 test('exhaustive search enumerates each physical combination once',()=>{
  const r=analyze([...items,{...items[0],assetId:'extra'}],catalog,quotes);assert.equal(r.checked,11);assert.equal(r.truncated,false);assert.equal(r.best.length,10);assert.ok(r.best.every((c,n,a)=>!n||a[n-1].grossRoi>=c.grossRoi));
 });
+test('optimized scoring and quote planning match individual contracts across wear bands',()=>{
+ const skins=[skin('a','A',2,.03,.8),skin('b','B',2,.08,.5),skin('a1','A',3,.02,.7),skin('b1','B',3,.06,.7)];
+ const pool=Array.from({length:12},(_,n)=>({assetId:String(n),skinId:n%2?'a':'b',float:.08+n/40,stattrak:true}));
+ const combinations=[];
+ for(let first=10;first>=0;first--)for(let second=11;second>first;second--)combinations.push(pool.filter((_,n)=>n!==first&&n!==second));
+ for(const floatRule of ['normalized','legacy']){
+  const options={floatRule,fee:0};
+  const draft=analyze(pool,skins,{},options);
+  assert.deepEqual(new Set(draft.requiredPriceNames),new Set(combinations.flatMap(items=>contract(items,skins,{},options).missing)));
+  const fullQuotes=Object.fromEntries(draft.requiredPriceNames.map((name,n)=>[name,quote(n+1)]));
+  const ranked=combinations.map(items=>contract(items,skins,fullQuotes,options)).sort((a,b)=>b.grossRoi-a.grossRoi);
+  const result=analyze(pool,skins,fullQuotes,options);
+  assert.deepEqual(result.best,ranked.slice(0,10));
+  assert.deepEqual(result.requiredPriceNames,draft.requiredPriceNames);
+  assert.deepEqual(result.missing,[]);
+ }
+});
 test('StatTrak, rarity, and Souvenir cannot be mixed',()=>{
  assert.throws(()=>contract(items.map((i,n)=>({...i,stattrak:n===0})),catalog,quotes));
  assert.equal(analyze(items.map(i=>({...i,souvenir:true})),catalog,quotes).checked,0);
@@ -41,7 +58,7 @@ test('a group over the previous limit can be searched exhaustively',()=>{
  assert.equal(r.truncated,false);
  assert.equal(r.best.length,10);
 });
-test('a million-contract search samples late assets and covers smaller eligible groups',()=>{
+test('a million-contract search samples late assets and can reserve its budget for standard items',()=>{
  const large=Array.from({length:200},(_,n)=>({...items[0],assetId:String(n),float:n===199?.2:.1}));
  const small=items.map((item,n)=>({...item,skinId:'a',assetId:`stat-${n}`,stattrak:true}));
  const allQuotes={...quotes,'a (Field-Tested)':quote(.25),'StatTrak™ a (Minimal Wear)':quote(1),
@@ -51,7 +68,20 @@ test('a million-contract search samples late assets and covers smaller eligible 
  assert.equal(r.truncated,true);
  assert.equal(r.incomplete,0);
  assert.equal(r.best.length,10);
+ assert.equal(r.eligible,large.length+small.length);
  assert.ok(r.best[0].inputs.every(item=>item.stattrak));
  assert.ok(r.best[1].inputs.some(item=>item.assetId==='199'));
  assert.equal(new Set(r.best.map(c=>c.inputs.map(i=>i.assetId).join(','))).size,10);
+
+ const standard=analyze([...large,...small],catalog,allQuotes,{disableStatTrak:true});
+ assert.equal(standard.checked,1_000_000);
+ assert.equal(standard.truncated,true);
+ assert.equal(standard.incomplete,0);
+ assert.equal(standard.eligible,large.length);
+ assert.equal(standard.best.length,10);
+ assert.ok(standard.best.every(contract=>contract.inputs.every(item=>!item.stattrak)));
+ assert.ok(standard.best[0].inputs.some(item=>item.assetId==='199'));
+ assert.deepEqual(new Set(standard.requiredPriceNames),new Set([
+  'a (Minimal Wear)','a (Field-Tested)','a1 (Minimal Wear)','a2 (Minimal Wear)',
+ ]));
 });

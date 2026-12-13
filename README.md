@@ -22,7 +22,7 @@ Edit `public/index.template.html`, `public/style.css`, and `public/app.js`, then
 
 ### Public Steam inventory
 
-In the running app, enter your 17-digit SteamID64 and click **Load public inventory by SteamID**. CounterS loads supported weapon skins with exact floats from your public CS2 inventory and reports skipped skins. It can reuse Steam quotes fetched within the past 24 hours.
+In the running app, enter your 17-digit SteamID64 and click **Load public inventory by SteamID**. CounterS loads supported weapon skins with exact floats from your public CS2 inventory and reports skipped skins. Reloading preserves manual entries and previously added storage skins. The summary counts each type separately when it is retained outside the public inventory. CounterS can reuse Steam quotes fetched within the past 24 hours.
 
 ### Manual entry
 

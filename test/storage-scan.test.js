@@ -16,8 +16,9 @@ const item = (assetId, float, fields) => ({assetId, skinId: 'skin', float, statt
 test('storage scan compares public snapshots and adds only reviewed new assets with exact floats', async () => {
   const marketName = 'P250 | Fixture (Factory New)';
   const steamQuote = {price: 1, currency: 'USD', source: 'steam-lowest-listing', timestamp: '2026-12-12T12:00:00.000Z'};
+  const manual = item('manual-00000000-0000-4000-8000-000000000101', .055, {floatSource: 'manual'});
   const initial = {
-    inventory: [item('101', .01), item('102', .02, {storageUnit: 'Existing unit'})],
+    inventory: [item('101', .01), item('102', .02, {storageUnit: 'Existing unit'}), manual],
     prices: {[marketName]: steamQuote},
     csroiPrices: {[marketName]: {...steamQuote, source: 'csroi-estimate'}},
     priceSource: 'csroi',
@@ -35,6 +36,8 @@ test('storage scan compares public snapshots and adds only reviewed new assets w
       item('106', null), item('107', .80), item('108', .12, {skinId: 'unknown'}),
     ]}),
   ];
+  const publicRows = [item('101', .01), item('102', .02), item('104', exactFloat)];
+  const publicReloads = [publicRows, publicRows.slice(0, 2)];
   let now = Date.parse('2026-12-12T12:00:30Z');
   const elements = new Map();
   function element(selector) {
@@ -60,6 +63,11 @@ test('storage scan compares public snapshots and adds only reviewed new assets w
       const url = new URL(path, 'http://127.0.0.1:3000');
       if (url.pathname === '/api/inventory') {
         assert.equal(url.searchParams.get('steamId'), steamId);
+        if (url.searchParams.get('format') === 'workspace') {
+          const inventory = publicReloads.shift();
+          assert.ok(inventory);
+          return Response.json({inventory, prices: {}, report: {imported: inventory.length, unsupported: 0, missingFloat: 0, invalidFloat: 0}});
+        }
         assert.equal(url.searchParams.has('format'), false);
         publicRequests.push(url.pathname);
         assert.ok(responses.length);
@@ -93,11 +101,24 @@ test('storage scan compares public snapshots and adds only reviewed new assets w
   await element('#storage-add').onclick();
 
   const imported = workspace();
-  assert.deepEqual(imported.inventory.map(row => row.assetId), ['101', '102', '104']);
+  assert.deepEqual(imported.inventory.map(row => row.assetId), ['101', '102', manual.assetId, '104']);
   assert.equal(imported.inventory[1].storageUnit, 'Existing unit');
-  assert.equal(imported.inventory[2].storageUnit, 'Workshop unit');
-  assert.equal(imported.inventory[2].float, exactFloat);
+  assert.equal(imported.inventory[3].storageUnit, 'Workshop unit');
+  assert.equal(imported.inventory[3].float, exactFloat);
   assert.deepEqual(imported.prices, before.prices);
   assert.deepEqual(imported.csroiPrices, before.csroiPrices);
   assert.equal(imported.priceSource, 'csroi');
+
+  element('#steam-id').value = steamId;
+  const submit = {preventDefault() {}};
+  await element('#steam-id-form').onsubmit(submit);
+  assert.match(element('#notice').textContent, /Kept 1 manual skin\b/);
+  assert.doesNotMatch(element('#notice').textContent, /stored skin/);
+  assert.deepEqual(workspace().inventory.map(row => row.assetId), ['101', '102', '104', manual.assetId]);
+
+  await element('#steam-id-form').onsubmit(submit);
+  assert.match(element('#notice').textContent, /Kept 1 stored skin\b/);
+  assert.match(element('#notice').textContent, /Kept 1 manual skin\b/);
+  assert.deepEqual(workspace().inventory.map(row => row.assetId), ['101', '102', '104', manual.assetId]);
+  assert.equal(workspace().inventory.find(row => row.assetId === '104').storageUnit, 'Workshop unit');
 });

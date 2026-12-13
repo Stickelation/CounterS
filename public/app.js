@@ -467,9 +467,11 @@ async function applyWorkspace(next,{useMarketCache=false}={}){
  if(next.report){
   const {imported,unsupported,missingFloat,invalidFloat}=next.report;
   const skipped=[unsupported&&`${unsupported} outside the weapon catalog`,missingFloat&&`${missingFloat} without floats`,invalidFloat&&`${invalidFloat} with invalid floats`].filter(Boolean);
-  const stored=next.inventory.length-imported;
+  const retained=next.inventory.slice(imported);
+  const stored=retained.filter(item=>item.storageUnit).length;
+  const manual=retained.length-stored;
   const pricing=priceSource==='csroi'?'CSROI estimates':'Steam prices';
-  notice(`Imported ${imported} weapon ${imported===1?'skin':'skins'}.${stored>0?` Kept ${stored} stored ${stored===1?'skin':'skins'}.`:''}${skipped.length?` Skipped ${skipped.join(', ')}.`:''} Refresh ${pricing} next.`);
+  notice(`Imported ${imported} weapon ${imported===1?'skin':'skins'}.${stored>0?` Kept ${stored} stored ${stored===1?'skin':'skins'}.`:''}${manual>0?` Kept ${manual} manual ${manual===1?'skin':'skins'}.`:''}${skipped.length?` Skipped ${skipped.join(', ')}.`:''} Refresh ${pricing} next.`);
  }else announceResults();
 }
 $('#analyze').onclick=run;

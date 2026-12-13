@@ -1,6 +1,6 @@
 # CounterS development
 
-CounterS is a local CS2 trade-up analyzer. It uses exact inventory floats and USD Steam lowest listings to calculate gross ROI for standard 10-item contracts. See `README.md` for the import formats, pricing semantics, and search limits.
+CounterS is a local CS2 trade-up analyzer. It uses exact inventory floats and USD Steam lowest listings to calculate gross ROI for standard 10-item contracts. See `README.md` for inventory entry, pricing semantics, and search limits.
 
 ## Security requirements
 
@@ -27,7 +27,7 @@ Assign a dedicated Git release agent to coordinate directly with feature agents 
 
 The owner explicitly approves publishing completed, tested features and their verified version branches to this GitHub repository. After Tester signs off, the release agent reviews staged changes for secrets, commits the tested files, pushes the feature branch and verifies its remote commit ID. If the files change after testing, request another check from Tester before publishing.
 
-The release agent groups related verified features into a new version branch, merges them there and asks Tester to verify the combined version. After sign-off, push the version branch and verify the remote commit ID and merged feature history. Obtain separate approval for changes to `main` or history rewrites.
+The release agent creates the new version branch from the last published version and pushes that base. Each implementing agent writes a pull request targeting the new version branch after Tester sign-off and feature publication. Assign a dedicated reviewer to inspect each pull request. The release agent waits for reviewer approval before merging each feature and asks Tester to verify the combined version. After sign-off, push the version branch and verify the remote commit ID and merged feature history. Obtain separate approval for changes to `main` or history rewrites. After publishing and verifying the version branch, remove its merged feature branches locally and on GitHub. Confirm each local and remote feature tip matches the tested commit and is an ancestor of the published version. Guard remote deletion against concurrent updates and preserve all version branches and `main`.
 
 Assign a dedicated subagent named Tester to independently check new features. Have Tester give the implementing agent a reproducible case for each failure and rerun it after the fix.
 
@@ -35,7 +35,7 @@ Assign a dedicated subagent named Tester to independently check new features. Ha
 
 The active local checkout is `C:\Projects\CounterS`. Check the project path before editing or starting the server. If Codex opens `C:\Users\Justin\Desktop\Codex\CounterS`, switch the project folder to the active checkout so changes reach the running app.
 
-Run commands from the repository root. `package.json` requires Node.js 24.5 or newer. `npm.cmd` avoids PowerShell script execution policy issues with `npm.ps1`. The project uses Node built-ins and the bundled catalog. Startup requires no dependency install, `.env` file, or API key. Steam sign-in is optional for using the app.
+Run commands from the repository root. `package.json` requires Node.js 24.5 or newer. `npm.cmd` avoids PowerShell script execution policy issues with `npm.ps1`. The project uses Node built-ins and the bundled catalog. Startup requires no dependency install, `.env` file, or API key.
 
 ```powershell
 node --version
@@ -51,17 +51,17 @@ Keep the server terminal open. Confirm the startup message says `Serving project
 
 In a second terminal, check the server with `curl.exe --noproxy '*' --fail-with-body http://127.0.0.1:3000/api/health`. The bundled catalog currently returns `{"ok":true,"catalog":1455}`. Open `http://127.0.0.1:3000/` as a visible tab in the built-in Codex browser. The server binds to IPv4 loopback. If the sandbox blocks loopback or Steam access, report which check is blocked and continue with checks the sandbox permits. For a port conflict, use `Get-NetTCPConnection -LocalPort 3000 -State Listen` to identify the listener.
 
-## Verify Steam inventory import
+## Verify inventory entry
 
-Use **Sign in with Steam** from the local app. Let the account owner complete the Steam sign-in on Steam. A successful callback loads supported weapon skins with exact floats from the public CS2 inventory. The server filters each page against the catalog before reading wear. If Steam rate-limits inventory loading, wait for the retry duration shown in the app. Use **Capture private inventory or missing floats** and **Send to CounterS** to review a Steam-tab capture before replacing the workspace. Use a disposable workspace or export the existing one before testing imports.
+Use a disposable workspace or export the current one before replacing any inventory. Load a public CS2 inventory using its 17-digit SteamID64. The server filters each page against the skin catalog before reading wear. If Steam limits imports, wait for the displayed retry duration.
 
-Use **Add storage unit items** with a per-asset CSV or JSON file that contains Steam asset IDs, market names, and exact floats. Storage imports append to the workspace, preserve existing quotes, and skip duplicates. Test with an inventory-only fixture. See `README.md` for the required columns and accepted formats.
+Open **Add skin manually**, choose a supported skin by name, enter its exact float, select StatTrak when applicable and click **Add skin**. Check that adding it preserves existing assets, the displayed wear matches the float, and an invalid name or float leaves the workspace intact. Use a CounterS workspace file for offline testing in the standalone HTML.
 
 ## Verify Steam pricing
 
-Load a public Steam inventory or import an inventory file. In the running app, click **Refresh Steam prices** and wait for the refresh to finish. Check for a positive quote count, **USD · Steam lowest listings**, and recalculated results when the required quotes are available. Export the current workspace before loading a different inventory for testing.
+Load a public Steam inventory or add skins manually. In the running app, click **Refresh Steam prices** and wait for the refresh to finish. Check for a positive quote count, **USD · Steam lowest listings**, and recalculated results when the required quotes are available. Export the current workspace before loading a different inventory for testing.
 
-Use **Rarity**, **Collection**, and **Location** to limit a pricing and ranking run to a selected subset. `lib/steam-price-cache.js` manages the ignored `data/.steam-price-cache.json` cache shared by local browsers. It contains public Steam listings with their original timestamps and is loaded at server startup.
+Use **Rarity** and **Location** to limit a pricing and ranking run. Grouping by collection only changes the inventory display. `lib/steam-price-cache.js` manages the ignored `data/.steam-price-cache.json` cache shared by local browsers. It contains public Steam listings with their original timestamps and is loaded at server startup.
 
 For a single API check, use a full Steam market name with its wear tier.
 
@@ -78,7 +78,7 @@ To test the alternative, choose **CSROI estimates (bulk)** under **Price source*
 - `server.js` serves the page and local API. `lib/steam-prices.js` handles Steam requests, scheduling, and caching.
 - `lib/csroi-prices.js` downloads, validates, and briefly caches CSROI snapshots. Keep `csroi-estimate` quotes separate from Steam quotes in storage, analysis, and exports.
 - `lib/steam-skin-images.js` serves the approved Steam CDN images through the loopback server. Contract thumbnails load when details open and reuse the browser's HTTP cache.
-- `lib/steam-sign-in.js` verifies Steam OpenID responses. `lib/steam-inventory.js` loads public inventories and matches exact wear by asset ID.
-- `lib/tradeup.js` calculates eligibility, outcomes, and ROI. `lib/inventory-import.js` validates CSFloat captures. `data/catalog.json` contains the bundled skin catalog.
-- Edit the served UI in `public/index.template.html`, `public/style.css`, and `public/app.js`. The Steam bookmarklet source is `public/steam-export.js`.
+- `lib/steam-inventory.js` loads public inventories and matches exact wear by asset ID.
+- `lib/tradeup.js` calculates eligibility, outcomes, and ROI. `data/catalog.json` contains the bundled skin catalog.
+- Edit the served UI in `public/index.template.html`, `public/style.css`, and `public/app.js`.
 - Run `npm.cmd test` after changes. The suites under `test/` cover trade-ups, import validation, Steam pricing, and standalone behavior. When standalone assets need updating, run `npm.cmd run build` to regenerate `public/index.html` and `dist/CounterS.html` from the source files.

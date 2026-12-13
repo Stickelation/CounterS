@@ -13,37 +13,19 @@
       <h1 id="inputs-heading">Inputs</h1>
       <span id="price-label" class="price-label">USD</span>
     </div>
-    <div id="steam-actions" class="actions">
-      <button id="steam-sign-in" class="steam-sign-in" type="button" aria-label="Sign in with Steam" disabled>
-        <img id="steam-badge" width="114" height="43" alt="" hidden>
-        <span id="steam-sign-in-label">Sign in with Steam</span>
-      </button>
-      <button id="steam-reload" class="secondary" hidden>Reload Steam inventory</button>
-    </div>
-    <p id="steam-help">Load your public CS2 inventory and available exact floats, replacing the current workspace.</p>
-    <div id="steam-review" class="notice" hidden>
-      <p id="steam-review-summary" role="status"></p>
-      <div class="actions">
-        <button id="steam-accept" class="primary">Replace current inventory</button>
-        <button id="steam-cancel" class="secondary">Cancel</button>
-      </div>
-    </div>
-    <details id="csfloat-setup" class="setup optional-input">
-      <summary>Capture private inventory or missing floats</summary>
-      <ol>
-        <li>In Chrome or Edge, show the bookmarks bar: <b>Ctrl+Shift+B</b> on Windows/Linux or <b>Cmd+Shift+B</b> on Mac.</li>
-        <li>Drag <a id="csfloat-bookmark" class="secondary" draggable="true">Capture for CounterS</a> to your bookmarks bar.</li>
-        <li>Open your CS2 inventory on Steam, click the saved bookmark, then browse the inventory pages you want to capture. CSFloat can provide missing wear values if it is already enabled.</li>
-        <li id="capture-instructions">Click <b>Send to CounterS</b> in the capture panel and review the import in the new tab.</li>
-      </ol>
-      <p>Loaded primary inventory only. Protected items and missing floats are excluded.</p>
-      <div class="actions">
-        <button id="copy-bookmark" class="secondary" disabled>Copy bookmark address</button>
-        <button id="exporter-code" class="secondary">Show bookmark address</button>
-      </div>
-      <p>If dragging is unavailable, copy the address and paste it into a new bookmark’s <b>URL</b> field.</p>
-      <textarea id="exporter-code-text" hidden readonly aria-label="Exporter bookmark URL"></textarea>
-      <p id="exporter-status" role="status"></p>
+    <form id="steam-id-form" class="actions">
+      <input id="steam-id" placeholder="17-digit SteamID64" aria-label="SteamID64" inputmode="numeric" pattern="[0-9]{17}" required>
+      <button id="connect" class="primary">Load public inventory by SteamID</button>
+    </form>
+    <details class="setup" id="manual-entry">
+      <summary>Add skin manually</summary>
+      <form id="manual-form" class="actions">
+        <input id="manual-name" list="manual-options" placeholder="Skin name" aria-label="Skin name" required>
+        <datalist id="manual-options"></datalist>
+        <input id="manual-float" type="number" step="any" min="0" max="1" placeholder="Exact float" aria-label="Exact float" required>
+        <label><input id="manual-stattrak" type="checkbox"> StatTrak</label>
+        <button id="manual-add" class="secondary">Add skin</button>
+      </form>
     </details>
     <div class="actions scope-controls" role="group" aria-label="Pricing and ranking scope">
       <label>Rarity <select id="scope-rarity"><option value="">All rarities</option></select></label>
@@ -65,18 +47,10 @@
     </div>
     <p id="csroi-disclosure" hidden>Pricing by <a href="https://csroi.com/" target="_blank" rel="noopener noreferrer">CSROI.com</a>. Snapshot estimates may use recent sales. Individual quote times are unavailable. <span id="csroi-download"></span></p>
     <div class="actions secondary-actions">
-      <label class="secondary file">Import inventory file<input type="file" id="import" accept="application/json,.json"></label>
-      <label class="secondary file" title="Add a CSV or JSON export with each stored skin’s asset ID, market name and exact float">Add storage unit items<input type="file" id="import-storage" accept=".csv,.json,text/csv,application/json"></label>
+      <!-- offline-workspace -->
       <button id="export" class="secondary">Export inventory</button>
       <button id="clear" class="secondary">Clear inventory</button>
     </div>
-    <details id="steam-id-setup" class="setup optional-input">
-      <summary>Load public inventory by SteamID</summary>
-      <form id="steam-id-form" class="actions">
-        <input id="steam-id" placeholder="17-digit SteamID64" aria-label="SteamID64" inputmode="numeric" pattern="[0-9]{17}" required>
-        <button id="connect" class="secondary">Load Steam inventory</button>
-      </form>
-    </details>
     <div id="notice" class="notice" role="status" hidden></div>
     <div class="input-summary">
       <span>Weapon skins <strong id="count">0</strong></span>

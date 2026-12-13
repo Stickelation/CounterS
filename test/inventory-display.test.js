@@ -67,7 +67,6 @@ async function openApp(storage = workspaceStorage()) {
       removeItem: key => storage.delete(key),
     },
     sessionStorage: {getItem: () => null},
-    CounterSExporterSource: '',
     async fetch(path, options) {
       requests.push(path);
       if (path === '/api/analyze') analyzed.push(JSON.parse(options.body).inventory.map(item => item.assetId));

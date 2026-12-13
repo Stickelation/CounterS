@@ -212,3 +212,28 @@
   color: var(--muted);
   font-weight: 400;
 }
+.storage-review-actions {
+  margin: 12px 0 8px;
+}
+.storage-candidates {
+  max-block-size: min(22rem, 50vh);
+  overflow: auto;
+}
+.storage-candidate {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  cursor: pointer;
+}
+.storage-candidate small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.storage-candidates:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}

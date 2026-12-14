@@ -84,11 +84,12 @@ Imported quotes support `steam-last-sale` for a user-supplied last-sale assertio
 
 CounterS marks inputs and potential outputs below 0.01 as **Low float**. The Steam price overview and the Steam estimates in CSROI's bulk snapshot share a single quote per market name and wear tier. Check individual listings before using a rare input. The calculator applies no automatic premium. For example, a 0.005 and a 0.060 input of the same finish can have the same quoted price but produce different output wear. Both physical skins can be useful, including together in one contract.
 
-### Compare CSFloat appraisals manually
+### Edit prices
 
-Open **View contract**, expand **CSFloat Appraiser · manual comparison**, and enter USD reference amounts from [CSFloat](https://csfloat.com/) for the individual inputs and estimates from comparable listings for each possible output. Match the exact finish, variant, and float. Each row shows the full float, including values below 0.01. Different copies can have different amounts even when the Steam quote is identical.
+In **Inventory items** or **View contract**, edit a USD price and press Enter or leave the field. Clear the field to restore the current quote. No separate appraisal form is required.
 
-Once every row has a positive value, CounterS compares the total input cost against probability-weighted output value. Gross ROI excludes fees. These are manual estimates. CounterS does not automatically fetch or reproduce CSFloat’s appraisal model. Neither the Steam and CSROI rankings nor their quotes change. Entries can be reused for matching rows in this tab until reload. **Clear comparison** removes the current contract’s entries, including shared entries, and **Clear inventory** clears all entries. They are excluded from exports.
+- **Input prices** apply to one physical skin, including a manual entry. CounterS recalculates inventory value and both ranking views. Overrides are saved in the workspace, apply across price sources and survive public reloads when the same asset and float return. The original market quotes stay separate.
+- **Output prices** adjust the selected contract’s expected return, probability of profit and gross ROI. Its original ranking position and the overall best ROI stay unchanged. Adjustments are specific to the price source and float rule and last until the workspace is replaced or the page reloads. They are excluded from exports.
 
 ## Benchmark contract search
 

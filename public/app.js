@@ -35,6 +35,7 @@ if(standalone){
 }
 function updateControls(){
  const busy=inventoryBusy||analyzing||Boolean(priceRefresh);
+ for(const field of document.querySelectorAll('.price-field input'))field.disabled=busy;
  for(const selector of ['#analyze','#manual-add','#manual-name','#manual-float','#manual-stattrak','#float-rule','#clear'])$(selector).disabled=busy;
  for(const control of [rarityScope,locationScope])control.disabled=busy;
  if(standalone)$('#import').disabled=busy;
@@ -147,7 +148,7 @@ function priceableInventory(inventory=scopedInventory()){
 }
 function missingPriceNames(inventory=scopedInventory()){
  const prices=activePrices();
- return [...new Set([...priceableInventory(inventory).map(name),...(result?.missing??[])])].filter(marketName=>!Object.hasOwn(prices,marketName));
+ return [...new Set([...priceableInventory(inventory).filter(i=>i.overridePrice===undefined).map(name),...(result?.missing??[])])].filter(marketName=>!Object.hasOwn(prices,marketName));
 }
 function inventoryCategory(item,finish,group){
  switch(group){
@@ -178,13 +179,13 @@ function displayedFloat(value){
  return value<0.01&&(Number(rounded)===0.01||(value>0&&Number(rounded)===0))?String(value):rounded;
 }
 function lowFloatLabel(value){
- return Number.isFinite(value)&&value<0.01?'<small class="low-float" title="Wear-tier price only. Check for an exact-float premium.">Low float</small>':'';
+ return Number.isFinite(value)&&value<0.01?'<small class="low-float" title="Market quotes use wear tiers. Check for an exact-float premium.">Low float</small>':'';
 }
 function inventoryRow({item,name,float,price}){
  const variant=item.souvenir?'<small>Souvenir</small>':'';
  const storage=item.storageUnit?`<small>Stored · ${esc(item.storageUnit)}</small>`:'';
  const floatSource=item.floatSource?`<small>${esc(item.floatSource)}</small>`:'';
- return `<tr><td>${esc(name)}${variant}${storage}</td><td title="${float??''}">${float===undefined?'Missing':displayedFloat(float)}${lowFloatLabel(float)}${floatSource}</td><td>${price===undefined?'Missing':money(price)}</td><td>${esc(item.assetId)}</td></tr>`;
+ return `<tr><td>${esc(name)}${variant}${storage}</td><td title="${float??''}">${float===undefined?'Missing':displayedFloat(float)}${lowFloatLabel(float)}${floatSource}</td><td>${assetField(item,price)}</td><td>${esc(item.assetId)}</td></tr>`;
 }
 function drawInventory(inventory){
  if(!$('#inventory-items').open)return;
@@ -202,7 +203,7 @@ function drawInventory(inventory){
   if(!groups.has(category.key))groups.set(category.key,{...category,rows:[]});
   const float=Number.isFinite(item.float)?item.float:undefined;
   const quote=prices[marketName];
-  const price=Number.isFinite(quote?.price)?quote.price:undefined;
+  const price=item.overridePrice??(Number.isFinite(quote?.price)?quote.price:undefined);
   groups.get(category.key).rows.push({item,name:marketName,float,price});
   matches++;
  }
@@ -236,7 +237,8 @@ function refresh(){
  $('#scope-count').textContent=`${selected.length} of ${state.inventory.length} skins in scope`;
  $('#count').textContent=selected.length;
  const valid=selected.filter(i=>skin(i)&&Number.isFinite(i.float));let value=0,priced=0;
- valid.forEach(i=>{const p=prices[name(i)];if(p){value+=p.price;priced++;}});
+ valid.forEach(i=>{const amount=i.overridePrice??prices[name(i)]?.price;if(amount!==undefined){value+=amount;priced++;}});
+ if(valid.some(i=>i.overridePrice!==undefined))$('#price-label').textContent+=' · Edited inputs';
  $('#value').textContent=priced?money(value):'—';$('#eligible').textContent=`${valid.length} floats · ${priced} priced`;
  const missing=missingPriceNames(selected);
  $('#roi').textContent=!priceRefresh&&!missing.length&&result?.best.length?pct(result.best[0].grossRoi):'—';
@@ -263,11 +265,13 @@ function drawResults(missing){
  const warning=result.truncated
   ?`<p class="warning">Scored ${result.checked.toLocaleString()} of ${total.toLocaleString()} combinations.${skipped} Unchecked combinations may rank higher.</p>`
   :skipped?`<p>${skipped}</p>`:'';
- $('#results').innerHTML=warning+(result.best.length?result.best.map((c,n)=>{const names=[...new Set(c.inputs.map(i=>skin(i).collectionName.replace(/^The /,'')))];return `<article class="contract-card"><span class="rank">${String(n+1).padStart(2,'0')}</span><div class="contract-info"><strong>${esc(names.join(' + '))}</strong><p>${esc(['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified'][skin(c.inputs[0]).rarity])} → next tier · ${c.inputs[0].stattrak?'StatTrak':'Standard'} · ${c.outcomes.length} possible outputs</p></div><div class="contract-metrics"><div class="contract-metric"><small>INPUT VALUE</small><strong>${money(c.cost)}</strong></div><div class="contract-metric"><small>EXPECTED OUTPUT</small><strong>${money(c.expected)}</strong></div><div class="contract-metric roi"><small>GROSS ROI</small><strong class="${c.grossRoi<0?'negative':''}">${pct(c.grossRoi)}</strong></div></div><button class="secondary inspect" data-index="${n}">View contract</button></article>`;}).join(''):`<div class="empty"><p>${result.checked?'Missing prices. Refresh Steam prices to calculate ROI.':'Requires 10 skins of the same rarity and StatTrak status, with floats.'}</p></div>`);
+ $('#results').innerHTML=warning+(result.best.length?result.best.map((base,n)=>{const c=scenario(base);const names=[...new Set(c.inputs.map(i=>skin(i).collectionName.replace(/^The /,'')))];return `<article class="contract-card"><span class="rank">${String(n+1).padStart(2,'0')}</span><div class="contract-info"><strong>${esc(names.join(' + '))}</strong><p>${esc(['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified'][skin(c.inputs[0]).rarity])} → next tier · ${c.inputs[0].stattrak?'StatTrak':'Standard'} · ${c.outcomes.length} possible outputs${c.edited?' · Edited outputs · original rank':''}</p></div><div class="contract-metrics"><div class="contract-metric"><small>INPUT VALUE</small><strong>${money(c.cost)}</strong></div><div class="contract-metric"><small>EXPECTED OUTPUT</small><strong>${money(c.expected)}</strong></div><div class="contract-metric roi"><small>GROSS ROI</small><strong class="${c.grossRoi<0?'negative':''}">${pct(c.grossRoi)}</strong></div></div><button class="secondary inspect" data-index="${n}">View contract</button></article>`;}).join(''):`<div class="empty"><p>${result.checked?'Missing prices. Refresh Steam prices to calculate ROI.':'Requires 10 skins of the same rarity and StatTrak status, with floats.'}</p></div>`);
  document.querySelectorAll('.inspect').forEach(b=>b.onclick=()=>details(result.best[Number(b.dataset.index)]));
 }
 function provenance(q){
  if(!q)return 'Missing quote';
+ if(q.source==='manual')return 'Inventory override';
+ if(q.source==='scenario')return 'This contract only';
  const time=esc(new Date(q.timestamp).toLocaleString());
  if(q.source==='csroi-estimate')return `CSROI estimate · snapshot downloaded ${time} · quote time unknown`;
  return `${esc(q.source)} · ${time}${Date.now()-Date.parse(q.timestamp)>86400000?' · STALE (>24h)':''}`;
@@ -278,77 +282,119 @@ function contractSkin(item,metadata=''){
   ?`<img class="contract-skin-image" src="/api/skin-image?id=${encodeURIComponent(item.skinId)}" alt="" width="80" height="52" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:'';
  return `<div class="contract-skin">${thumbnail}<span>${esc(item.name)}${metadata}</span></div>`;
 }
-// Manual CSFloat estimates stay in this tab. A quoted wear tier cannot identify
-// a particular asset, and a calculated outcome has no Steam asset ID.
-const appraisalValues=new Map();
-function appraisalKey(item,i){
- return JSON.stringify([i<10?'input':'output',item.assetId,item.skinId,item.name,item.float]);
+// Inventory edits belong to a physical asset. Output scenarios are deliberately
+// separate from provider quotes and never enter the ranking engine.
+const scenarios=new Map();
+function contractKey(c){
+ return JSON.stringify([priceSource,$('#float-rule').value,c.inputs.map(i=>String(i.assetId)).sort()]);
 }
-function appraisalPanel(c){
- const rows=[...c.inputs,...c.outcomes];
- const fields=rows.map((item,i)=>{
-  const key=appraisalKey(item,i);
-  const value=appraisalValues.get(key)??'';
-  const label=i<10?'Input '+(i+1):'Output '+(i-9);
-  return `<label class="appraisal-row"><span>${label} · ${esc(item.name)}<small>Float ${esc(String(item.float))}${i<10?' · '+esc(item.assetId):' · '+(100*item.probability).toFixed(2)+'%'}${item.float<0.01?' · Low float':''}</small></span><input type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="USD" data-appraisal="${i}" value="${esc(value)}"></label>`;
- });
- return `<details class="setup appraisal"><summary>CSFloat Appraiser · manual comparison</summary>
- <p>Enter the USD reference values you see on <a href="https://csfloat.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">CSFloat</a>. For possible outputs, use estimates from comparable listings. Check the full float, especially below 0.01. CounterS does not fetch appraisals.</p>
- <p>Values stay in this tab until reload. This comparison leaves rankings and saved prices unchanged.</p>
- ${fields.join('')}
- <div class="actions"><strong id="appraisal-summary" aria-live="polite"></strong><button type="button" class="secondary" id="clear-appraisals">Clear comparison</button></div>
- </details>`;
+function priceField(kind,id,label,amount,manual,base){
+ const formatted=amount===undefined?'Missing':money(amount);
+ const original=base===undefined?'no quote':money(base);
+ const note=manual?'<small class="price-custom">Edited · '+(base===undefined?'no market quote':original+' base')+'</small>':'';
+ return `<label class="price-field"><span>$</span><input type="text" inputmode="decimal" aria-label="${esc(label)} USD" data-${kind}-price="${esc(id)}" value="${esc(amount??'')}" placeholder="Missing" title="${formatted} · Clear to restore the market price"></label>${note}`;
 }
-function bindAppraisals(c,panel){
- const rows=[...c.inputs,...c.outcomes];
- const keys=rows.map(appraisalKey);
- const summary=$('#appraisal-summary');
- function update(){
-  const cents=keys.map(key=>Math.round(Number(appraisalValues.get(key))*100));
-  const missing=cents.filter(n=>!Number.isSafeInteger(n)||n<=0).length;
-  if(missing){
-   summary.textContent=`Enter ${missing} more ${missing===1?'value':'values'} for CSFloat ROI.`;
+function assetField(item,amount){
+ return priceField('asset',item.assetId,name(item)+' · '+item.assetId,amount,item.overridePrice!==undefined,activePrices()[name(item)]?.price);
+}
+function scenario(c){
+ const edits=scenarios.get(contractKey(c));
+ if(!edits)return c;
+ const outcomes=c.outcomes.map(o=>edits.has(o.skinId)?{...o,quote:{price:edits.get(o.skinId),source:'scenario'}}:o);
+ const expected=outcomes.reduce((total,o)=>total+o.probability*o.quote.price,0);
+ const winChance=outcomes.reduce((total,o)=>total+(o.quote.price>c.cost?o.probability:0),0);
+ return {...c,outcomes,expected,winChance,grossRoi:(expected-c.cost)/c.cost,edited:true};
+}
+function readPrice(field){
+ const value=field.value.trim();
+ if(!value)return undefined;
+ if(!/^(?:\d{1,10}(?:\.\d{1,2})?|\.\d{1,2})$/.test(value)||Number(value)<=0)
+  throw Error('Enter a positive USD price with up to two decimal places, or clear the field to reset it.');
+ return Number(value);
+}
+async function changeAssetPrice(field,openContract){
+ if(inventoryBusy||analyzing||priceRefresh)return;
+ const item=state.inventory.find(row=>String(row.assetId)===field.dataset.assetPrice);
+ if(!item)return;
+ const previous=item.overridePrice??activePrices()[name(item)]?.price;
+ try{
+  const value=readPrice(field);
+  if(value===item.overridePrice){
+   field.value=previous??'';
    return;
   }
-  const cost=cents.slice(0,10).reduce((s,n)=>s+n,0)/100;
-  const expected=c.outcomes.reduce((s,o,i)=>s+o.probability*cents[10+i],0)/100;
-  summary.textContent=`CSFloat comparison · Inputs ${money(cost)} · Expected output ${money(expected)} · Gross ROI ${pct((expected-cost)/cost)}`;
- }
- panel.oninput=({target})=>{
-  const i=Number(target.dataset.appraisal);
-  if(!Number.isInteger(i)||i<0||i>=keys.length)return;
-  const amount=target.value.trim();
-  if(/^(?:\d{1,10}(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount)&&Number(amount)>0)appraisalValues.set(keys[i],amount);
-  else appraisalValues.delete(keys[i]);
-  if(amount&&!appraisalValues.has(keys[i]))summary.textContent="Enter a positive USD amount with up to two decimal places.";
-  else update();
- };
- $('#clear-appraisals').onclick=()=>{
-  for(const key of keys)appraisalValues.delete(key);
-  for(const field of panel.querySelectorAll('[data-appraisal]'))field.value='';
-  update();
- };
- update();
+  const updated={...item};
+  if(value===undefined)delete updated.overridePrice;
+  else updated.overridePrice=value;
+  analyzing=true;
+  updateControls();
+  const replace=row=>row===item?updated:row;
+  const analysis=await analyzeWorkspace({...state,inventory:scopedInventory().map(replace)});
+  state.inventory=state.inventory.map(replace);
+  result=analysis;
+  refresh();
+  announceResults();
+  persist();
+  if(openContract&&!missingPriceNames().length){
+   const same=result.best.find(c=>contractKey(c)===contractKey(openContract));
+   if(same)details(same,false);
+   else notice('Input price updated. This contract is no longer in the top ten.');
+  }
+ }catch(error){
+  field.value=previous??'';
+  notice(error.message,true);
+ }finally{analyzing=false;updateControls();}
 }
-function details(c){
+$('#inventory-grid').onchange=({target})=>changeAssetPrice(target);
+function commitOnEnter(event){
+ if(event.key==='Enter'&&event.target.matches('.price-field input')){
+  event.preventDefault();
+  event.target.blur();
+ }
+}
+$('#inventory-grid').onkeydown=commitOnEnter;
+$('#details').onkeydown=commitOnEnter;
+function editContractPrice(base,target){
+ if(target.dataset.assetPrice!==undefined)return changeAssetPrice(target,base);
+ const index=Number(target.dataset.outputPrice);
+ if(!Number.isInteger(index)||!base.outcomes[index]||inventoryBusy||analyzing||priceRefresh)return;
+ const outcome=base.outcomes[index].skinId;
+ const key=contractKey(base);
+ const edits=scenarios.get(key)??new Map();
+ try{
+  const value=readPrice(target);
+  if(value===undefined)edits.delete(outcome);
+  else edits.set(outcome,value);
+  if(edits.size)scenarios.set(key,edits);
+  else scenarios.delete(key);
+  drawResults(missingPriceNames());
+  details(base,false);
+ }catch(error){
+  target.value=edits.get(outcome)??base.outcomes[index].quote.price;
+  notice(error.message,true);
+ }
+}
+function details(base,scroll=true){
+ const c=scenario(base);
  const panel=$('#details');
  const inputs=c.inputs.map(i=>{
   const asset=`<small>${esc(i.assetId)}</small>${i.storageUnit?`<small>Stored · ${esc(i.storageUnit)}</small>`:''}`;
-  return `<tr><td>${contractSkin(i,asset)}</td><td>${displayedFloat(i.float)}${lowFloatLabel(i.float)}</td><td>${money(i.quote.price)}<small>${provenance(i.quote)}</small></td></tr>`;
+  return `<tr><td>${contractSkin(i,asset)}</td><td>${displayedFloat(i.float)}${lowFloatLabel(i.float)}</td><td>${assetField(i,i.quote.price)}<small>${provenance(i.quote)}</small></td></tr>`;
  }).join('');
- const outputs=c.outcomes.map(o=>`<tr><td>${contractSkin(o)}</td><td>${displayedFloat(o.float)}${lowFloatLabel(o.float)}</td><td class="prob">${(o.probability*100).toFixed(2)}%</td><td>${money(o.quote.price)}<small>${provenance(o.quote)}</small></td><td>${money(o.quote.price*o.probability)}</td></tr>`).join('');
+ const outputs=c.outcomes.map((o,index)=>`<tr><td>${contractSkin(o)}</td><td>${displayedFloat(o.float)}${lowFloatLabel(o.float)}</td><td class="prob">${(o.probability*100).toFixed(2)}%</td><td>${priceField('output',index,o.name,o.quote.price,o.quote.source==='scenario',base.outcomes[index].quote.price)}<small>${provenance(o.quote)}</small></td><td>${money(o.quote.price*o.probability)}</td></tr>`).join('');
  panel.innerHTML=`<div class="detail-panel">
-  ${[...c.inputs,...c.outcomes].some(s=>s.float<0.01)?'<p class="warning">Low float below 0.01. Prices use wear tiers. A premium on inputs could lower ROI, and a premium on outputs could raise it.</p>':''}
-  <p>Gross expected profit: <span class="green">${money(c.expected-c.cost)}</span> · Profit probability: ${(c.winChance*100).toFixed(1)}%.</p>
-  ${appraisalPanel(c)}
+  ${[...c.inputs,...c.outcomes].some(s=>s.float<0.01)?'<p class="warning">Low float below 0.01. Prices use wear tiers unless edited. A premium on inputs could lower ROI, and a premium on outputs could raise it.</p>':''}
+  <p>Inputs <strong>${money(c.cost)}</strong> · Expected output <strong>${money(c.expected)}</strong> · Gross ROI <strong>${pct(c.grossRoi)}</strong>${c.edited?' · Edited outputs · original rank':''}</p>
+  <p>Gross expected profit: <span class="${c.expected<c.cost?'negative':'green'}">${money(c.expected-c.cost)}</span> · Profit probability: ${(c.winChance*100).toFixed(1)}%.</p>
+  <p>Input prices update inventory and rerank contracts. Output prices change only this contract. Clear a price to reset it.</p>
   <div class="table-label">Inputs</div>
   <div class="table-wrap"><table><thead><tr><th>Skin / asset</th><th>Float</th><th>Price / source</th></tr></thead><tbody>${inputs}</tbody></table></div>
   <div class="table-label">Outputs</div>
   <div class="table-wrap"><table><thead><tr><th>Output skin</th><th>Float</th><th>Probability</th><th>Price / source</th><th>EV contribution</th></tr></thead><tbody>${outputs}</tbody></table></div>
  </div>`;
- bindAppraisals(c,panel);
+ panel.onchange=({target})=>editContractPrice(base,target);
  panel.querySelectorAll('.contract-skin-image').forEach(img=>img.addEventListener('error',()=>img.remove(),{once:true}));
- panel.scrollIntoView({behavior:'smooth',block:'start'});
+ if(scroll)panel.scrollIntoView({behavior:'smooth',block:'start'});
 }
 async function analyzeWorkspace(workspace,signal,{source=priceSource,validateAlternate=false}={}){
  const {inventory}=workspace;
@@ -383,6 +429,7 @@ async function refreshCsroiPrices(selected,controller){
  try{
   notice('Downloading CSROI estimates…');
   const plan=result?.requiredPriceNames?result:await analyzeWorkspace({inventory:selected},signal);
+  // Include overridden names in the same bulk download for a current reset price.
   const inventoryNames=new Set(selected.map(name));
   const names=[...new Set([...(plan.requiredPriceNames??plan.missing),...inventoryNames])];
   const {downloadedAt,quotes}=await post('/api/prices/csroi',{names},signal);
@@ -428,7 +475,7 @@ $('#refresh-prices').onclick=async()=>{
   // The last analysis already knows every quote required for this inventory and float rule.
   const plan=result?.requiredPriceNames?result:await analyzeWorkspace({inventory:selected,prices:{}},controller.signal);
   // Price the names needed for the first evaluated contracts before other holdings.
-  const inventoryNames=new Set(selected.map(name));
+  const inventoryNames=new Set(selected.filter(i=>i.overridePrice===undefined).map(name));
   const names=[...new Set([...(plan.requiredPriceNames??plan.missing),...inventoryNames])];
   marketCache=rememberMarketQuotes();
   const lookupTime=Date.now();
@@ -459,7 +506,15 @@ $('#refresh-prices').onclick=async()=>{
    if(fillingGaps||time-Date.parse(quote.timestamp)<reusablePriceAge)reusable.add(marketName);
   }
   // Keep usable quotes visible until a replacement quote or an unavailable listing arrives.
-  if(selected===state.inventory)state.prices=Object.fromEntries(available);
+  if(selected===state.inventory){
+   state.prices=Object.fromEntries(available);
+   const requested=new Set(names);
+   for(const item of selected){
+    if(item.overridePrice===undefined)continue;
+    const key=name(item);
+    if(!requested.has(key)&&isRecentSteamQuote(previousPrices[key],time))state.prices[key]=previousPrices[key];
+   }
+  }
   else{
    state.prices={...previousPrices};
    for(const name of names){
@@ -525,7 +580,7 @@ async function applyWorkspace(next,{useMarketCache=false}={}){
   workspace.prices=Object.fromEntries(Object.entries(workspace.prices).filter(([marketName])=>names.has(marketName)));
   if(!next.csroiPrices)workspace.csroiPrices=Object.fromEntries(Object.entries(csroiPrices).filter(([name])=>names.has(name)));
  }
- priceSource=source;state=workspace;result=analysis;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();updateControls();
+ scenarios.clear();priceSource=source;state=workspace;result=analysis;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();updateControls();
  if(next.report){
   const {imported,unsupported,missingFloat,invalidFloat}=next.report;
   const skipped=[unsupported&&`${unsupported} outside the weapon catalog`,missingFloat&&`${missingFloat} without floats`,invalidFloat&&`${invalidFloat} with invalid floats`].filter(Boolean);
@@ -715,7 +770,9 @@ async function loadPublicInventory(steamId){
  const next=await api('/api/inventory?'+new URLSearchParams({steamId,format:'workspace'}));
  const previousById=new Map(state.inventory.map(item=>[String(item.assetId),item]));
  const loaded=next.inventory.map(item=>{
-  const storageUnit=previousById.get(item.assetId)?.storageUnit;
+  const previous=previousById.get(item.assetId);
+  const storageUnit=previous?.storageUnit;
+  if(previous?.overridePrice!==undefined&&previous.skinId===item.skinId&&previous.float===item.float&&!!previous.stattrak===!!item.stattrak)item.overridePrice=previous.overridePrice;
   return storageUnit?{...item,storageUnit}:item;
  });
  const loadedIds=new Set(loaded.map(item=>item.assetId));
@@ -725,7 +782,7 @@ async function loadPublicInventory(steamId){
 $('#steam-id-form').onsubmit=e=>{
  e.preventDefault();return changeInventory(()=>loadPublicInventory($('#steam-id').value.trim()));
 };
-$('#clear').onclick=()=>{appraisalValues.clear();rememberMarketQuotes();state={inventory:[],prices:{},csroiPrices:{}};result=null;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
+$('#clear').onclick=()=>{scenarios.clear();rememberMarketQuotes();state={inventory:[],prices:{},csroiPrices:{}};result=null;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
 try{
  skinsById=new Map((await api('/api/catalog')).map(s=>[s.id,s]));
  $('#manual-options').innerHTML=[...skinsById.values()].map(s=>'<option value="'+esc(s.name)+'"></option>').join('');

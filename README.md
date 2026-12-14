@@ -80,9 +80,15 @@ The server exposes public weapon inventory retrieval (`/api/inventory?steamId=..
 
 Imported quotes support `steam-last-sale` for a user-supplied last-sale assertion and `steam-history` for aggregated sale history. Imported quotes are not independently verified. Quotes older than 24 hours are marked stale in details; staleness is not an automatic exclusion. All quotes are USD; no exchange conversion is performed. ROI ignores sticker premiums, float premiums, market depth, and execution slippage.
 
+### Low floats and prices
+
+CounterS marks inputs and potential outputs below 0.01 as **Low float**. The Steam price overview and the Steam estimates in CSROI's bulk snapshot share a single quote per market name and wear tier. Check individual listings before using a rare input. The calculator applies no automatic premium. For example, a 0.005 and a 0.060 input of the same finish can have the same quoted price but produce different output wear. Both physical skins can be useful, including together in one contract.
+
 ## Benchmark contract search
 
 Start the local server on port 3000. From a second terminal in the repository root, run `node scripts/benchmark-search.js <SteamID64> steam` with a public 17-digit SteamID64 in place of the placeholder. The default `steam` mode reads the server's cached quotes, so refresh Steam prices in the app first. Use `csroi` as the final argument to benchmark the bulk estimates instead. Both modes request a fresh public inventory and exclude manual entries and stored items that are hidden on Steam.
+
+Append `--deep` after the source to compare the default budget with 30 million and 60 million candidates on the same quotes. Each run reports gross ROI percentages in rank order. Deeper runs stop once the result is exact or quotes are missing. These caps apply only to the benchmark.
 
 The script times the combined and standard-only searches in milliseconds, excluding inventory and price retrieval. It reports how many combinations were checked or pruned, any missing prices, and whether the search hit its limit. For each eligible rarity and StatTrak group with at least 26 priced skins, it compares up to three 26-item subsets against exhaustive rankings. Each subset has 5,311,735 possible contracts.
 
@@ -94,7 +100,9 @@ Use **Rarity** and **Location** above the pricing controls to limit both live pr
 
 Check **Disable StatTrak** in **Outputs** to switch instantly to standard-only rankings. Mixed inventories prepare both searches, each with a separate three-million-contract budget. Price refreshes cover both views. Switching uses the prepared results without requesting prices or running another search. CounterS remembers your choice.
 
-The analyzer ranks physical 10-item combinations within eligible rarity/StatTrak groups by gross expected ROI and returns the top ten. Each view scores up to 3,000,000 combinations. A group is searched exhaustively when its combinations fit within its share of the budget. With inventory, settings and quotes held fixed, increasing the budget preserves or improves the best ROI values found. Larger searches prioritize promising input prices and floats and skip branches only when an upper bound rules them out of the top ten. **Exact rankings** means all eligible combinations were scored or safely ruled out for the selected prices and float rule. **Sampled rankings** means the budget ran out and better contracts may exist. The number scored is not a probability of finding the true top ten.
+The analyzer ranks physical 10-item combinations within eligible rarity/StatTrak groups by gross expected ROI and returns the top ten. Each view scores up to 3,000,000 combinations. A group is searched exhaustively when its combinations fit within its share of the budget. With inventory, settings and quotes held fixed, increasing the budget preserves or improves the best ROI values found. For larger fully priced groups, the search splits the possible average floats wherever an output changes wear tier. Within each interval, the price of each collection’s outputs is fixed. The solver uses the possible remaining floats and each skin’s contribution to expected return to rule out combinations that cannot reach the top ten. It checks contenders using their original floats and inventory order. This preserves separate physical inputs even when they have identical market names. With missing quotes it uses a limited search to discover prices instead.
+
+ **Exact rankings** means all eligible combinations were scored or safely ruled out for the selected prices and float rule. **Sampled rankings** means a scoring or traversal limit was reached and better contracts may exist. The number scored is not a probability of finding the true top ten.
 
 Price planning covers the range of possible output floats and may request extra wear tiers between the extremes. A missing output quote only blocks rankings when a scored contract reaches that tier.
 

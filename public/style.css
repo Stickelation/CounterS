@@ -237,3 +237,5 @@
   outline: 2px solid var(--green);
   outline-offset: 3px;
 }
+
+td small.low-float{color:#e8c586;font-weight:600}

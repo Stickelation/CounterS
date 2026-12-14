@@ -245,6 +245,8 @@
   outline-offset: 3px;
 }
 
+td small.low-float{color:#e8c586;font-weight:600}
+
 </style>
 </head>
 <body>
@@ -401,7 +403,7 @@ function validateInventory(items, catalog) {
 function validateQuotes(quotes, priceSource) {
   if (!quotes || typeof quotes !== 'object' || Array.isArray(quotes)) throw Error('Prices must be an object keyed by Steam market name.');
   for (const [name,q] of Object.entries(quotes)) {
-    if (!q || !Number.isFinite(q.price) || q.price <= 0 || q.currency !== 'USD' || !['steam-lowest-listing','steam-last-sale','steam-history','csroi-estimate'].includes(q.source) || !Number.isFinite(Date.parse(q.timestamp))) throw Error(`Invalid USD price, source, or timestamp for ${name}.`);
+    if (!q || !Number.isFinite(q.price) || q.price < 1e-100 || q.price > 1e100 || q.currency !== 'USD' || !['steam-lowest-listing','steam-last-sale','steam-history','csroi-estimate'].includes(q.source) || !Number.isFinite(Date.parse(q.timestamp))) throw Error(`Invalid USD price, source, or timestamp for ${name}.`);
     if (priceSource && (q.source === 'csroi-estimate') !== (priceSource === 'csroi')) throw Error(`Price source does not match the selected pricing mode for ${name}.`);
   }
   return quotes;
@@ -529,57 +531,37 @@ function analyze(items,catalog,quotes,options={}) {
         }
       }
       visit(0);
+    }else if(prepareSearch(pool,markRequired)){
+      const start=checked;
+      const complete=searchWearIntervals(pool,best,evaluate,()=>checked>=end,
+        BigInt(check)===total?Infinity:Math.max(1000,check*5));
+      // A physical combination belongs to exactly one band. Pruned subtrees
+      // may overlap between bands, so count the complement only after proof.
+      if(complete)pruned+=total-BigInt(checked-start);
     }else{
-      const bounded=prepareSearch(pool,markRequired);
-      const bounds=bounded?prefixBounds(pool):null;
-      // A separate work guard prevents an enormous number of internal nodes
-      // when almost every leaf is pruned. Do not cut off an exhaustive run.
-      let nodes=BigInt(check)===total?Infinity:Math.max(1000,check*3);
-      function visit(size,k,cost,value,sum){
-        if(checked>=end||--nodes<0)return;
-        if(bounds&&best.length===10){
-          const minCost=cost+bounds.cost[size][k];
-          // The remaining rows also constrain the possible output wear.
-          // Round outwards across bins to allow for sum reordering.
-          const lo=Math.max(0,Math.floor((sum+bounds.low[size][k]-1e-12)*WEAR_BINS/10));
-          const hi=Math.min(WEAR_BINS-1,Math.floor((sum+bounds.high[size][k]+1e-12)*WEAR_BINS/10));
-          // Fixed inputs contribute exactly one tenth of their own collection.
-          // Give unfilled slots the most valuable collection in this wear range.
-          let mixed=k*bounds.peak[lo][hi];
-          for(const row of picked)mixed+=row.collection.peak[lo][hi];
-          const maxValue=Math.min(value+bounds.value[size][k],mixed/10);
-          // All positive sums. Allow for different summation orders and
-          // collection probabilities at ties, and skip unstable ratios.
-          const ratio=maxValue/minCost;
-          if(minCost>1e-200&&Number.isFinite(minCost)&&Number.isFinite(ratio)&&ratio+1e-10*Math.max(1,ratio)<1+best[9].grossRoi){
-            pruned+=choose[size][k];
-            return;
-          }
-        }
-        // Choose the worst-ranked row first. Explore each prefix of the
-        // promising rows completely before introducing another row.
-        for(let j=k-1;j<size&&checked<end&&nodes>=0;j++){
+      // Unknown quotes cannot support a price bound. Keep a deterministic
+      // traversal that introduces every asset early for quote discovery.
+      function visit(size,k){
+        for(let j=k-1;j<size&&checked<end;j++){
           const row=pool[j];
-          // Keep original summation order even on wear boundaries.
+          // Incremental insertion preserves contract() summation order
+          // without allocating or re-sorting ten rows for every candidate.
           let pos=picked.length;
           while(pos&&picked[pos-1].order>row.order){picked[pos]=picked[pos-1];pos--;}
           picked[pos]=row;
           if(k===1)evaluate(picked);
-          else visit(j,k-1,cost+row.cost,value+row.ceiling,sum+row.adjustedFloat);
+          else visit(j,k-1);
           for(let p=pos;p<picked.length-1;p++)picked[p]=picked[p+1];
           picked.pop();
         }
       }
-      // Partition by the two lowest-priority rows. Varying the last row
-      // inside each partition brings every asset into play early, even if
-      // it scores poorly on its own but improves a mixed collection.
-      for(let j=8;j<pool.length-1&&checked<end&&nodes>=0;j++){
+      for(let j=8;j<pool.length-1&&checked<end;j++){
         const a=pool[j];
-        for(let i=j+1;i<pool.length&&checked<end&&nodes>=0;i++){
+        for(let i=j+1;i<pool.length&&checked<end;i++){
           const b=pool[i];
           picked[0]=a.order<b.order?a:b;
           picked[1]=a.order<b.order?b:a;
-          visit(j,8,a.cost+b.cost,a.ceiling+b.ceiling,a.adjustedFloat+b.adjustedFloat);
+          visit(j,8);
         }
       }
     }
@@ -622,6 +604,8 @@ function prepareSearch(pool,markRequired){
   }
   for(const collection of new Set(pool.map(row=>row.collection))){
     const low=extreme(collection,true),high=extreme(collection,false);
+    collection.low=low;
+    collection.high=high;
     let ceiling=0;
     for(const {skin,tiers} of collection.outputs){
       const start=wearIndex(outputFloat(skin,low));
@@ -652,49 +636,178 @@ function prepareSearch(pool,markRequired){
   return bounded;
 }
 
-// For every prefix and remaining slot count, separately minimize purchase
-// cost and maximize optimistic proceeds. The extremes need not belong to
-// the same contract, which can only make this bound more generous.
-const WEAR_BINS=64;
-function prefixBounds(pool){
-  const low=[new Float64Array(11)],high=[new Float64Array(11)];
-  low[0].fill(Infinity,1);
-  const cost=[new Float64Array(11)],value=[new Float64Array(11)];
-  cost[0].fill(Infinity,1);
-  for(const [i,row] of pool.entries()){
-    const c=cost[i+1]=new Float64Array(11),v=value[i+1]=new Float64Array(11);
-    const l=low[i+1]=new Float64Array(11),h=high[i+1]=new Float64Array(11);
-    for(let k=1;k<=10;k++){
-      l[k]=Math.min(low[i][k],low[i][k-1]+row.adjustedFloat);
-      h[k]=Math.max(high[i][k],high[i][k-1]+row.adjustedFloat);
-      c[k]=Math.min(cost[i][k],cost[i][k-1]+row.cost);
-      v[k]=Math.max(value[i][k],value[i][k-1]+row.ceiling);
-    }
-  }
-  // A weighted mixture of collections cannot exceed its most valuable
-  // collection. For each average bin, give every output its highest quote
-  // anywhere in that bin. Only reachable tiers can contribute (prepareSearch
-  // disables bounds entirely if any such quote is absent).
-  const peak=Array.from({length:WEAR_BINS},()=>new Float64Array(WEAR_BINS));
+// Locate wear transitions using the exact output arithmetic, not the inverse
+// formula, which can be off by one representable double at a wear boundary.
+function wearIntervals(pool){
+  const cuts=new Set([0]);
   const collections=new Set(pool.map(row=>row.collection));
   for(const collection of collections){
-    const {outputs}=collection;
-    const local=collection.peak=Array.from({length:WEAR_BINS},()=>new Float64Array(WEAR_BINS));
-    for(let b=0;b<WEAR_BINS;b++){
-      let total=0;
-      for(const {skin,tiers} of outputs){
-        const first=wearIndex(outputFloat(skin,b/WEAR_BINS));
-        const last=wearIndex(outputFloat(skin,(b+1)/WEAR_BINS));
-        let price=0;
-        for(let t=first;t<=last;t++)price=Math.max(price,tiers[t].quote?.price??0);
-        total+=price;
+    for(const {skin} of collection.outputs){
+      const tier=x=>wearIndex(outputFloat(skin,x));
+      for(let t=tier(0)+1;t<=tier(1);t++){
+        let a=0,b=1;
+        for(;;){
+          const m=(a+b)/2;
+          if(m===a||m===b)break;
+          if(tier(m)<t)a=m;else b=m;
+        }
+        cuts.add(b);
       }
-      local[b][b]=total/outputs.length;
-      for(let a=0;a<b;a++)local[a][b]=Math.max(local[a][b-1],local[b][b]);
-      for(let a=0;a<=b;a++)peak[a][b]=Math.max(peak[a][b],local[a][b]);
     }
   }
-  return {cost,value,low,high,peak};
+  const ordered=[...cuts].sort((a,b)=>a-b);
+  // These extrema were computed in original inventory order. Re-sorting
+  // before addition could move an entire tied group across a boundary.
+  const min=Math.min(...Array.from(collections,c=>c.low));
+  const max=Math.max(...Array.from(collections,c=>c.high));
+  const bands=[];
+  for(let i=0;i<ordered.length;i++){
+    const low=ordered[i],high=ordered[i+1]??Infinity;
+    if(max<low||min>=high)continue;
+    const proceeds=new Map();
+    for(const collection of collections){
+      let value=0;
+      for(const {skin,tiers} of collection.outputs){
+        // prepareSearch ensured all attainable tiers are priced. Any absent
+        // quote here is for a collection impossible in this interval.
+        value+=tiers[wearIndex(outputFloat(skin,low))].quote?.price??0;
+      }
+      proceeds.set(collection,value/collection.outputs.length/10);
+    }
+    const rows=pool.map(row=>({row,value:proceeds.get(row.collection),score:0}));
+    bands.push({low,high,rows,...relax(rows,low,Math.min(1,high))});
+  }
+  return bands.sort((a,b)=>b.priority-a.priority);
+}
+
+// Approximate the fractional optimum to order the bands and choose a useful
+// float penalty. At a trial return ratio, pick ten rows by adjusted surplus.
+// If they miss the interval, a scalar penalty drives their average towards
+// its closest endpoint. Neither the convergence nor the ordering is a proof.
+function relax(rows,low,high){
+  let ratio=0,slope=0,target=0;
+  function topTen(penalty){
+    for(const entry of rows){
+      entry.score=entry.value-ratio*entry.row.cost+penalty*(target-entry.row.adjustedFloat);
+    }
+    rows.sort((a,b)=>b.score-a.score||a.row.order-b.row.order);
+    let sum=0,cost=0,surplus=0;
+    for(let i=0;i<10;i++){
+      sum+=rows[i].row.adjustedFloat;
+      cost+=rows[i].row.cost;
+      surplus+=rows[i].score;
+    }
+    return {average:sum/10,cost,surplus};
+  }
+  for(let iteration=0;iteration<5;iteration++){
+    slope=0;
+    let chosen=topTen(0);
+    if(chosen.average<low||chosen.average>high){
+      const direction=chosen.average>high?1:-1;
+      target=direction>0?high:low;
+      let left=0,right=1;
+      while(right<1e8&&(topTen(direction*right).average-target)*direction>0)right*=4;
+      for(let step=0;step<16;step++){
+        const mid=(left+right)/2;
+        if((topTen(direction*mid).average-target)*direction>0)left=mid;
+        else right=mid;
+      }
+      // Mix the adjacent top-ten solutions at the requested endpoint.
+      // Using just one side can wildly misestimate the cost when a rare,
+      // expensive row must enter to reach that wear.
+      const other=topTen(direction*left);
+      slope=direction*right;
+      chosen=topTen(slope);
+      if(chosen.average!==other.average){
+        const w=Math.min(1,Math.max(0,(target-chosen.average)/(other.average-chosen.average)));
+        chosen.cost+=w*(other.cost-chosen.cost);
+        chosen.surplus+=w*(other.surplus-chosen.surplus);
+      }
+    }
+    if(Math.abs(chosen.surplus)<1e-9)break;
+    ratio=Math.max(0,ratio+chosen.surplus/chosen.cost);
+  }
+  return {priority:ratio,slope,target};
+}
+
+function searchWearIntervals(pool,best,evaluate,atLimit,nodes){
+  const n=pool.length;
+  // Sparse float sets can leave an interior band entirely unreachable.
+  // Establish ten real results before spending any effort proving that.
+  // The 11 possible contracts among these 11 rows are skipped below.
+  const seeds=new Set(pool.slice(0,11));
+  for(let skip=10;skip>=0;skip--){
+    if(atLimit())return false;
+    const inputs=pool.slice(0,11);
+    inputs.splice(skip,1);
+    evaluate(inputs.sort((a,b)=>a.order-b.order));
+  }
+  for(const {low,high,rows,slope,target} of wearIntervals(pool)){
+    // Suffix programs give min/max attainable float and max adjusted surplus
+    // for choosing exactly k distinct assets. All use original, unrounded
+    // floats. The outward margin covers the change of summation order.
+    const min=new Float64Array((n+1)*11),max=min.slice(),upper=min.slice();
+    min.fill(Infinity,n*11+1);
+    max.fill(-Infinity,n*11+1);
+    upper.fill(-Infinity,n*11+1);
+    for(let i=n-1;i>=0;i--){
+      const f=rows[i].row.adjustedFloat;
+      for(let k=1;k<=10;k++){
+        const j=11*i+k;
+        min[j]=Math.min(min[j+11],min[j+10]+f);
+        max[j]=Math.max(max[j+11],max[j+10]+f);
+      }
+    }
+
+    // For a valid average, sum(slope * (target - float)) >= 0 by the
+    // chosen sign of slope. A strictly negative maximum therefore proves
+    // no completion can reach the current tenth gross return. An old,
+    // lower cutoff stays valid when the leaders improve.
+    let cutoff=-Infinity,tolerance=0;
+    function updateBound(ratio){
+      cutoff=ratio;
+      let scale=1+Math.abs(slope);
+      for(let i=n-1;i>=0;i--){
+        const entry=rows[i];
+        const cost=ratio*entry.row.cost;
+        scale=Math.max(scale,cost,entry.value);
+        entry.score=entry.value-cost+slope*(target-entry.row.adjustedFloat);
+        for(let k=1;k<=10;k++){
+          const j=11*i+k;
+          upper[j]=Math.max(upper[j+11],upper[j+10]+entry.score);
+        }
+      }
+      tolerance=scale*1e-10;
+    }
+    const picked=[];
+    function visit(start,k,sum){
+      if(atLimit()||--nodes<0)return false;
+      for(let i=start;i<=n-k;i++){
+        const j=i*11+k;
+        if(sum+min[j]>10*high+1e-12||sum+max[j]<10*low-1e-12)break;
+        if(best.length===10){
+          const ratio=1+best[9].grossRoi;
+          if(ratio>cutoff+Math.abs(ratio)*1e-4)updateBound(ratio);
+          let bound=upper[j];
+          for(const entry of picked)bound+=entry.score;
+          if(bound < -tolerance)break;
+        }
+        picked.push(rows[i]);
+        if(k>1){
+          if(!visit(i+1,k-1,sum+rows[i].row.adjustedFloat))return false;
+        }else{
+          if(atLimit()||--nodes<0)return false;
+          const inputs=picked.map(entry=>entry.row).sort((a,b)=>a.order-b.order);
+          const average=inputs.reduce((s,row)=>s+row.adjustedFloat,0)/10;
+          if(average>=low&&average<high&&!inputs.every(row=>seeds.has(row)))evaluate(inputs);
+        }
+        picked.pop();
+      }
+      return true;
+    }
+    if(!visit(0,10,0))return false;
+  }
+  return true;
 }
 
 function combinationCounts(size){
@@ -996,11 +1109,18 @@ function compareInventoryValues(a,b,direction){
  if(a===undefined||b===undefined)return Number(a===undefined)-Number(b===undefined);
  return direction*(typeof a==='number'?a-b:inventoryCollator.compare(a,b));
 }
+function displayedFloat(value){
+ const rounded=value.toFixed(6);
+ return value<0.01&&(Number(rounded)===0.01||(value>0&&Number(rounded)===0))?String(value):rounded;
+}
+function lowFloatLabel(value){
+ return Number.isFinite(value)&&value<0.01?'<small class="low-float" title="Wear-tier price only. Check for an exact-float premium.">Low float</small>':'';
+}
 function inventoryRow({item,name,float,price}){
  const variant=item.souvenir?'<small>Souvenir</small>':'';
  const storage=item.storageUnit?`<small>Stored · ${esc(item.storageUnit)}</small>`:'';
  const floatSource=item.floatSource?`<small>${esc(item.floatSource)}</small>`:'';
- return `<tr><td>${esc(name)}${variant}${storage}</td><td title="${float??''}">${float===undefined?'Missing':float.toFixed(6)}${floatSource}</td><td>${price===undefined?'Missing':money(price)}</td><td>${esc(item.assetId)}</td></tr>`;
+ return `<tr><td>${esc(name)}${variant}${storage}</td><td title="${float??''}">${float===undefined?'Missing':displayedFloat(float)}${lowFloatLabel(float)}${floatSource}</td><td>${price===undefined?'Missing':money(price)}</td><td>${esc(item.assetId)}</td></tr>`;
 }
 function drawInventory(inventory){
  if(!$('#inventory-items').open)return;
@@ -1098,10 +1218,11 @@ function details(c){
  const panel=$('#details');
  const inputs=c.inputs.map(i=>{
   const asset=`<small>${esc(i.assetId)}</small>${i.storageUnit?`<small>Stored · ${esc(i.storageUnit)}</small>`:''}`;
-  return `<tr><td>${contractSkin(i,asset)}</td><td>${i.float.toFixed(6)}</td><td>${money(i.quote.price)}<small>${provenance(i.quote)}</small></td></tr>`;
+  return `<tr><td>${contractSkin(i,asset)}</td><td>${displayedFloat(i.float)}${lowFloatLabel(i.float)}</td><td>${money(i.quote.price)}<small>${provenance(i.quote)}</small></td></tr>`;
  }).join('');
- const outputs=c.outcomes.map(o=>`<tr><td>${contractSkin(o)}</td><td>${o.float.toFixed(6)}</td><td class="prob">${(o.probability*100).toFixed(2)}%</td><td>${money(o.quote.price)}<small>${provenance(o.quote)}</small></td><td>${money(o.quote.price*o.probability)}</td></tr>`).join('');
+ const outputs=c.outcomes.map(o=>`<tr><td>${contractSkin(o)}</td><td>${displayedFloat(o.float)}${lowFloatLabel(o.float)}</td><td class="prob">${(o.probability*100).toFixed(2)}%</td><td>${money(o.quote.price)}<small>${provenance(o.quote)}</small></td><td>${money(o.quote.price*o.probability)}</td></tr>`).join('');
  panel.innerHTML=`<div class="detail-panel">
+  ${[...c.inputs,...c.outcomes].some(s=>s.float<0.01)?'<p class="warning">Low float below 0.01. Prices use wear tiers. A premium on inputs could lower ROI, and a premium on outputs could raise it.</p>':''}
   <p>Gross expected profit: <span class="green">${money(c.expected-c.cost)}</span> · Profit probability: ${(c.winChance*100).toFixed(1)}%.</p>
   <div class="table-label">Inputs</div>
   <div class="table-wrap"><table><thead><tr><th>Skin / asset</th><th>Float</th><th>Price / source</th></tr></thead><tbody>${inputs}</tbody></table></div>

@@ -2,9 +2,9 @@
 import {readFile} from 'node:fs/promises';
 import {analyze, marketName, validateInventory} from '../lib/tradeup.js';
 
-const [id,source='steam']=process.argv.slice(2);
-if(!/^\d{17}$/.test(id)||!['steam','csroi'].includes(source)){
- throw Error('Usage: node scripts/benchmark-search.js <public SteamID64> [steam|csroi]');
+const [id,source='steam',mode]=process.argv.slice(2);
+if(!/^\d{17}$/.test(id)||!['steam','csroi'].includes(source)||(mode!==undefined&&mode!=='--deep')){
+ throw Error('Usage: node scripts/benchmark-search.js <public SteamID64> [steam|csroi] [--deep]');
 }
 const catalog=JSON.parse(await readFile(new URL('../data/catalog.json',import.meta.url)));
 const byId=new Map(catalog.map(s=>[s.id,s]));
@@ -39,10 +39,15 @@ const payload={names:[...names]};
 const prices=source==='steam'?await request('/api/prices/cached',payload):(await request('/api/prices/csroi',payload)).quotes;
 console.log({source,skins:inventory.length,quotes:Object.keys(prices).length});
 for(const disableStatTrak of [false,true]){
- const start=performance.now();
- const r=analyze(inventory,catalog,prices,{disableStatTrak});
- console.log({disableStatTrak,ms:Math.round(performance.now()-start),checked:r.checked,pruned:r.pruned,
-  combinations:r.totalCombinations,missing:r.missing.length,truncated:r.truncated});
+ for(const limit of mode==='--deep'?[undefined,30_000_000,60_000_000]:[undefined]){
+  const start=performance.now();
+  const r=analyze(inventory,catalog,prices,{disableStatTrak,limit});
+  const ms=Math.round(performance.now()-start);
+  const roiPercent=r.missing.length?null:r.best.map(c=>Number((100*c.grossRoi).toFixed(4)));
+  console.log({disableStatTrak,limit:r.limit,ms,checked:r.checked,pruned:r.pruned,
+   combinations:r.totalCombinations,missing:r.missing.length,truncated:r.truncated,roiPercent});
+  if(!r.truncated||r.missing.length)break;
+ }
 }
 
 // Independent exhaustive oracle. Each input contributes 1/10 of its collection's output value.

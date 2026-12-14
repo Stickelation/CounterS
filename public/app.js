@@ -173,11 +173,18 @@ function compareInventoryValues(a,b,direction){
  if(a===undefined||b===undefined)return Number(a===undefined)-Number(b===undefined);
  return direction*(typeof a==='number'?a-b:inventoryCollator.compare(a,b));
 }
+function displayedFloat(value){
+ const rounded=value.toFixed(6);
+ return value<0.01&&(Number(rounded)===0.01||(value>0&&Number(rounded)===0))?String(value):rounded;
+}
+function lowFloatLabel(value){
+ return Number.isFinite(value)&&value<0.01?'<small class="low-float" title="Wear-tier price only. Check for an exact-float premium.">Low float</small>':'';
+}
 function inventoryRow({item,name,float,price}){
  const variant=item.souvenir?'<small>Souvenir</small>':'';
  const storage=item.storageUnit?`<small>Stored · ${esc(item.storageUnit)}</small>`:'';
  const floatSource=item.floatSource?`<small>${esc(item.floatSource)}</small>`:'';
- return `<tr><td>${esc(name)}${variant}${storage}</td><td title="${float??''}">${float===undefined?'Missing':float.toFixed(6)}${floatSource}</td><td>${price===undefined?'Missing':money(price)}</td><td>${esc(item.assetId)}</td></tr>`;
+ return `<tr><td>${esc(name)}${variant}${storage}</td><td title="${float??''}">${float===undefined?'Missing':displayedFloat(float)}${lowFloatLabel(float)}${floatSource}</td><td>${price===undefined?'Missing':money(price)}</td><td>${esc(item.assetId)}</td></tr>`;
 }
 function drawInventory(inventory){
  if(!$('#inventory-items').open)return;
@@ -275,10 +282,11 @@ function details(c){
  const panel=$('#details');
  const inputs=c.inputs.map(i=>{
   const asset=`<small>${esc(i.assetId)}</small>${i.storageUnit?`<small>Stored · ${esc(i.storageUnit)}</small>`:''}`;
-  return `<tr><td>${contractSkin(i,asset)}</td><td>${i.float.toFixed(6)}</td><td>${money(i.quote.price)}<small>${provenance(i.quote)}</small></td></tr>`;
+  return `<tr><td>${contractSkin(i,asset)}</td><td>${displayedFloat(i.float)}${lowFloatLabel(i.float)}</td><td>${money(i.quote.price)}<small>${provenance(i.quote)}</small></td></tr>`;
  }).join('');
- const outputs=c.outcomes.map(o=>`<tr><td>${contractSkin(o)}</td><td>${o.float.toFixed(6)}</td><td class="prob">${(o.probability*100).toFixed(2)}%</td><td>${money(o.quote.price)}<small>${provenance(o.quote)}</small></td><td>${money(o.quote.price*o.probability)}</td></tr>`).join('');
+ const outputs=c.outcomes.map(o=>`<tr><td>${contractSkin(o)}</td><td>${displayedFloat(o.float)}${lowFloatLabel(o.float)}</td><td class="prob">${(o.probability*100).toFixed(2)}%</td><td>${money(o.quote.price)}<small>${provenance(o.quote)}</small></td><td>${money(o.quote.price*o.probability)}</td></tr>`).join('');
  panel.innerHTML=`<div class="detail-panel">
+  ${[...c.inputs,...c.outcomes].some(s=>s.float<0.01)?'<p class="warning">Low float below 0.01. Prices use wear tiers. A premium on inputs could lower ROI, and a premium on outputs could raise it.</p>':''}
   <p>Gross expected profit: <span class="green">${money(c.expected-c.cost)}</span> · Profit probability: ${(c.winChance*100).toFixed(1)}%.</p>
   <div class="table-label">Inputs</div>
   <div class="table-wrap"><table><thead><tr><th>Skin / asset</th><th>Float</th><th>Price / source</th></tr></thead><tbody>${inputs}</tbody></table></div>

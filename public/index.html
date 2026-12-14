@@ -247,6 +247,13 @@
 
 td small.low-float{color:#e8c586;font-weight:600}
 
+.appraisal{margin:14px 0 20px}
+.appraisal-row{display:grid;grid-template-columns:minmax(0,1fr) 105px;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.appraisal-row small{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+.appraisal-row input{width:100%;text-align:right}
+.appraisal .actions{padding-top:12px;justify-content:space-between;font-size:13px}
+.appraisal a{color:var(--green)}
+
 </style>
 </head>
 <body>
@@ -1214,6 +1221,58 @@ function contractSkin(item,metadata=''){
   ?`<img class="contract-skin-image" src="/api/skin-image?id=${encodeURIComponent(item.skinId)}" alt="" width="80" height="52" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:'';
  return `<div class="contract-skin">${thumbnail}<span>${esc(item.name)}${metadata}</span></div>`;
 }
+// Manual CSFloat estimates stay in this tab. A quoted wear tier cannot identify
+// a particular asset, and a calculated outcome has no Steam asset ID.
+const appraisalValues=new Map();
+function appraisalKey(item,i){
+ return JSON.stringify([i<10?'input':'output',item.assetId,item.skinId,item.name,item.float]);
+}
+function appraisalPanel(c){
+ const rows=[...c.inputs,...c.outcomes];
+ const fields=rows.map((item,i)=>{
+  const key=appraisalKey(item,i);
+  const value=appraisalValues.get(key)??'';
+  const label=i<10?'Input '+(i+1):'Output '+(i-9);
+  return `<label class="appraisal-row"><span>${label} · ${esc(item.name)}<small>Float ${esc(String(item.float))}${i<10?' · '+esc(item.assetId):' · '+(100*item.probability).toFixed(2)+'%'}${item.float<0.01?' · Low float':''}</small></span><input type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="USD" data-appraisal="${i}" value="${esc(value)}"></label>`;
+ });
+ return `<details class="setup appraisal"><summary>CSFloat Appraiser · manual comparison</summary>
+ <p>Enter the USD reference values you see on <a href="https://csfloat.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">CSFloat</a>. For possible outputs, use estimates from comparable listings. Check the full float, especially below 0.01. CounterS does not fetch appraisals.</p>
+ <p>Values stay in this tab until reload. This comparison leaves rankings and saved prices unchanged.</p>
+ ${fields.join('')}
+ <div class="actions"><strong id="appraisal-summary" aria-live="polite"></strong><button type="button" class="secondary" id="clear-appraisals">Clear comparison</button></div>
+ </details>`;
+}
+function bindAppraisals(c,panel){
+ const rows=[...c.inputs,...c.outcomes];
+ const keys=rows.map(appraisalKey);
+ const summary=$('#appraisal-summary');
+ function update(){
+  const cents=keys.map(key=>Math.round(Number(appraisalValues.get(key))*100));
+  const missing=cents.filter(n=>!Number.isSafeInteger(n)||n<=0).length;
+  if(missing){
+   summary.textContent=`Enter ${missing} more ${missing===1?'value':'values'} for CSFloat ROI.`;
+   return;
+  }
+  const cost=cents.slice(0,10).reduce((s,n)=>s+n,0)/100;
+  const expected=c.outcomes.reduce((s,o,i)=>s+o.probability*cents[10+i],0)/100;
+  summary.textContent=`CSFloat comparison · Inputs ${money(cost)} · Expected output ${money(expected)} · Gross ROI ${pct((expected-cost)/cost)}`;
+ }
+ panel.oninput=({target})=>{
+  const i=Number(target.dataset.appraisal);
+  if(!Number.isInteger(i)||i<0||i>=keys.length)return;
+  const amount=target.value.trim();
+  if(/^(?:\d{1,10}(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount)&&Number(amount)>0)appraisalValues.set(keys[i],amount);
+  else appraisalValues.delete(keys[i]);
+  if(amount&&!appraisalValues.has(keys[i]))summary.textContent="Enter a positive USD amount with up to two decimal places.";
+  else update();
+ };
+ $('#clear-appraisals').onclick=()=>{
+  for(const key of keys)appraisalValues.delete(key);
+  for(const field of panel.querySelectorAll('[data-appraisal]'))field.value='';
+  update();
+ };
+ update();
+}
 function details(c){
  const panel=$('#details');
  const inputs=c.inputs.map(i=>{
@@ -1224,11 +1283,13 @@ function details(c){
  panel.innerHTML=`<div class="detail-panel">
   ${[...c.inputs,...c.outcomes].some(s=>s.float<0.01)?'<p class="warning">Low float below 0.01. Prices use wear tiers. A premium on inputs could lower ROI, and a premium on outputs could raise it.</p>':''}
   <p>Gross expected profit: <span class="green">${money(c.expected-c.cost)}</span> · Profit probability: ${(c.winChance*100).toFixed(1)}%.</p>
+  ${appraisalPanel(c)}
   <div class="table-label">Inputs</div>
   <div class="table-wrap"><table><thead><tr><th>Skin / asset</th><th>Float</th><th>Price / source</th></tr></thead><tbody>${inputs}</tbody></table></div>
   <div class="table-label">Outputs</div>
   <div class="table-wrap"><table><thead><tr><th>Output skin</th><th>Float</th><th>Probability</th><th>Price / source</th><th>EV contribution</th></tr></thead><tbody>${outputs}</tbody></table></div>
  </div>`;
+ bindAppraisals(c,panel);
  panel.querySelectorAll('.contract-skin-image').forEach(img=>img.addEventListener('error',()=>img.remove(),{once:true}));
  panel.scrollIntoView({behavior:'smooth',block:'start'});
 }
@@ -1607,7 +1668,7 @@ async function loadPublicInventory(steamId){
 $('#steam-id-form').onsubmit=e=>{
  e.preventDefault();return changeInventory(()=>loadPublicInventory($('#steam-id').value.trim()));
 };
-$('#clear').onclick=()=>{rememberMarketQuotes();state={inventory:[],prices:{},csroiPrices:{}};result=null;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
+$('#clear').onclick=()=>{appraisalValues.clear();rememberMarketQuotes();state={inventory:[],prices:{},csroiPrices:{}};result=null;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
 try{
  skinsById=new Map((await api('/api/catalog')).map(s=>[s.id,s]));
  $('#manual-options').innerHTML=[...skinsById.values()].map(s=>'<option value="'+esc(s.name)+'"></option>').join('');

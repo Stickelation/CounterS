@@ -84,6 +84,12 @@ Imported quotes support `steam-last-sale` for a user-supplied last-sale assertio
 
 CounterS marks inputs and potential outputs below 0.01 as **Low float**. The Steam price overview and the Steam estimates in CSROI's bulk snapshot share a single quote per market name and wear tier. Check individual listings before using a rare input. The calculator applies no automatic premium. For example, a 0.005 and a 0.060 input of the same finish can have the same quoted price but produce different output wear. Both physical skins can be useful, including together in one contract.
 
+### Compare CSFloat appraisals manually
+
+Open **View contract**, expand **CSFloat Appraiser · manual comparison**, and enter USD reference amounts from [CSFloat](https://csfloat.com/) for the individual inputs and estimates from comparable listings for each possible output. Match the exact finish, variant, and float. Each row shows the full float, including values below 0.01. Different copies can have different amounts even when the Steam quote is identical.
+
+Once every row has a positive value, CounterS compares the total input cost against probability-weighted output value. Gross ROI excludes fees. These are manual estimates. CounterS does not automatically fetch or reproduce CSFloat’s appraisal model. Neither the Steam and CSROI rankings nor their quotes change. Entries can be reused for matching rows in this tab until reload. **Clear comparison** removes the current contract’s entries, including shared entries, and **Clear inventory** clears all entries. They are excluded from exports.
+
 ## Benchmark contract search
 
 Start the local server on port 3000. From a second terminal in the repository root, run `node scripts/benchmark-search.js <SteamID64> steam` with a public 17-digit SteamID64 in place of the placeholder. The default `steam` mode reads the server's cached quotes, so refresh Steam prices in the app first. Use `csroi` as the final argument to benchmark the bulk estimates instead. Both modes request a fresh public inventory and exclude manual entries and stored items that are hidden on Steam.

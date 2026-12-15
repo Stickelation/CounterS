@@ -83,7 +83,7 @@ function trim(map,max){
 }
 export function createHostedServer({origin='https://counters.onrender.com',fetchImpl=fetch,now=Date.now,render=false}={}){
  const host=new URL(origin).host;
- const clients=new Map(),quotes=new Map(),globalLimits={};
+ const pages=new Map(),clients=new Map(),quotes=new Map(),globalLimits={};
  const active={};
  let sweep=0;
  const quoteCache={
@@ -104,7 +104,7 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
   try{return await snapshotProvider(list);}
   catch(error){retrySnapshotAt=now()+60000;throw error;}
  }
- const image=createSteamSkinImageProvider(catalog,{fetchImpl});
+ const image=createSteamSkinImageProvider(catalog,{fetchImpl,now});
  async function run(key,max,fn){
   if((active[key]??0)>=max)reject(429,'Service busy. Try again in a minute.');
   active[key]=(active[key]??0)+1;
@@ -129,19 +129,20 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    take(globalLimits,'all',6000,time);
    if(time>=sweep){
     sweep=time+60000;
+    for(const [key,page] of pages)if(Math.max(page.until,page.expires)<=time)pages.delete(key);
     for(const [address,state] of clients)if(state.last+900000<=time)clients.delete(address);
    }
    if(!clients.has(ip)){
     trim(clients,4096);
     clients.set(ip,{limits:{},until:0});
    }
-   const client=clients.get(ip);
-   client.last=time;
-   take(client.limits,'all',600,time);
+   const peer=clients.get(ip);
+   peer.last=time;
+   take(peer.limits,'all',600,time);
    if(files.has(path)){
     if(req.method!=='GET'&&req.method!=='HEAD')reject(405,'Method not allowed.');
     const [type,data]=files.get(path);
-    if(path==='/api/catalog')take(client.limits,'catalog',15,time);
+    if(path==='/api/catalog')take(peer.limits,'catalog',15,time);
     const gzip=/\bgzip\b/.test(req.headers['accept-encoding']??'');
     if(gzip)res.setHeader('Content-Encoding','gzip');
     res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'private, no-cache','Vary':'Accept-Encoding'});
@@ -151,8 +152,21 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    if(!routes.get(path).includes(req.method))reject(405,'Method not allowed.');
    if(req.headers['sec-fetch-site']!=='same-origin'||(req.headers.origin&&req.headers.origin!==origin)||
      (req.method==='POST'&&req.headers.origin!==origin)||
-     (path!=='/api/skin-image'&&req.headers['x-counters']!=='1'))reject(403,'Use the CounterS website.');
+     req.headers['x-counters']!=='1')reject(403,'Use the CounterS website.');
+   // Render can forward parallel requests through different addresses.
+   // Keep verification per document and enforce address quotas independently.
+   const pageId=req.headers['x-counters-page'];
+   if(!/^[a-f0-9]{32}$/.test(pageId??''))reject(403,'Reload CounterS to verify this page.');
+   let client=pages.get(pageId);
    if(path==='/api/challenge'){
+    take(peer.limits,'challenge',30,time);
+    take(globalLimits,'challenge',600,time);
+    if(!client){
+     if(req.method!=='GET')reject(403,'Browser check failed.');
+     if(pages.size>=4096)reject(429,'Service busy. Try again in a minute.');
+     client={limits:{},until:0,expires:0};
+     pages.set(pageId,client);
+    }
     take(client.limits,'challenge',30,time);
     if(req.method==='GET'){
      if(client.until>time+10000)return send(200,{ready:true,remainingMs:client.until-time});
@@ -170,19 +184,21 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
     client.until=now()+900000;
     return send(200,{ready:true,remainingMs:900000});
    }
-   if(client.until<=time)reject(428,'Browser check required.');
+   if(!client||client.until<=time)reject(428,'Browser check required.');
    if(path==='/api/skin-image'){
     const id=url.searchParams.get('id');
     if(!skinIds.has(id))reject(404,'Unsupported image.');
+    take(peer.limits,'image',180,time);
     take(client.limits,'image',180,time);
     take(globalLimits,'image',600,time);
     const result=await run('image',24,()=>image(id));
-    res.writeHead(200,{'Content-Type':'image/png','Cache-Control':result.cacheControl});
+    res.writeHead(200,{'Content-Type':'image/png','Content-Length':result.body.length,'Cache-Control':result.cacheControl});
     return res.end(result.body);
    }
    if(path==='/api/inventory'){
     const id=url.searchParams.get('steamId');
     if(!/^\d{17}$/.test(id??''))reject(400,'Enter a 17-digit SteamID64.');
+    take(peer.limits,'inventory',4,time);
     take(client.limits,'inventory',4,time);
     take(globalLimits,'inventory',20,time);
     const snapshot=await run('inventory',3,()=>inventory(id));
@@ -197,10 +213,12 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    if(path==='/api/price'){
     const name=url.searchParams.get('name');
     if(!names.has(name))reject(400,'Unsupported listing.');
+    take(peer.limits,'price',60,time);
     take(client.limits,'price',60,time);
     take(globalLimits,'price',240,time);
     return send(200,await run('price',5,()=>price(name)));
    }
+   take(peer.limits,'batch',12,time);
    take(client.limits,'batch',12,time);
    take(globalLimits,'batch',120,time);
    return await run('batch',6,async()=>{
@@ -212,7 +230,7 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    });
   }catch(error){
    if(res.headersSent||res.destroyed)return res.destroy();
-   const status=error.publicStatus??([403,404,429,502].includes(error.status)?error.status:502);
+   const status=error.invalidImage?422:error.publicStatus??([403,404,429,502].includes(error.status)?error.status:502);
    if(status===429)res.setHeader('Retry-After',String(Math.ceil(error.retryAfter||60)));
    if(!req.complete)res.setHeader('Connection','close');
    send(status,{error:error.publicStatus?error.message:status===429?'Rate limited. Please wait before retrying.':
@@ -220,6 +238,7 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
   }
  });
  server.maxConnections=128;
+ if(render)server.keepAliveTimeout=120000;
  server.maxRequestsPerSocket=100;
  server.setTimeout(45000);
  return server;

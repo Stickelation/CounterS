@@ -62,7 +62,14 @@ function updatePriceControl(){
 }
 updateControls();
 function notice(message,error=false){$('#notice').textContent=message;$('#notice').hidden=!message;$('#notice').classList.toggle('error',error);}
-async function api(path,options){if(standalone)return globalThis.CounterSOfflineApi(path,options);const r=await fetch(path,options);const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Request failed.'),{status:r.status,retryAfter:Number(r.headers.get('Retry-After'))});return d;}
+async function api(path,options){
+ if(standalone)return globalThis.CounterSOfflineApi(path,options);
+ if(typeof globalThis.CounterSHostedApi==='function')return globalThis.CounterSHostedApi(path,options);
+ const r=await fetch(path,options);
+ const d=await r.json();
+ if(!r.ok)throw Object.assign(Error(d.error||'Request failed.'),{status:r.status,retryAfter:Number(r.headers.get('Retry-After'))});
+ return d;
+}
 function post(path,data,signal){return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});}
 function activePrices(workspace=state,source=priceSource){
  return source==='csroi'?workspace.csroiPrices??{}:workspace.prices??{};
@@ -279,7 +286,7 @@ function provenance(q){
 function contractSkin(item,metadata=''){
  const image=skin(item)?.image;
  const thumbnail=!standalone&&typeof image==='string'&&/^https:\/\/community\.akamai\.steamstatic\.com\/economy\/image\/[A-Za-z0-9_-]+$/.test(image)
-  ?`<img class="contract-skin-image" src="/api/skin-image?id=${encodeURIComponent(item.skinId)}" alt="" width="80" height="52" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:'';
+  ?`<img class="contract-skin-image" ${typeof globalThis.CounterSHostedImages==='function'?'data-src':'src'}="/api/skin-image?id=${encodeURIComponent(item.skinId)}" alt="" width="80" height="52" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:'';
  return `<div class="contract-skin">${thumbnail}<span>${esc(item.name)}${metadata}</span></div>`;
 }
 // Inventory edits belong to a physical asset. Output scenarios are deliberately
@@ -394,6 +401,7 @@ function details(base,scroll=true){
  </div>`;
  panel.onchange=({target})=>editContractPrice(base,target);
  panel.querySelectorAll('.contract-skin-image').forEach(img=>img.addEventListener('error',()=>img.remove(),{once:true}));
+ if(typeof globalThis.CounterSHostedImages==='function')globalThis.CounterSHostedImages(panel);
  if(scroll)panel.scrollIntoView({behavior:'smooth',block:'start'});
 }
 async function analyzeWorkspace(workspace,signal,{source=priceSource,validateAlternate=false}={}){

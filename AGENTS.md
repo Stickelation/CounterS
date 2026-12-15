@@ -86,3 +86,7 @@ To test the alternative, choose **CSROI estimates (bulk)** under **Price source*
 - `lib/tradeup.js` calculates eligibility, outcomes, and ROI. `data/catalog.json` contains the bundled skin catalog.
 - Edit the served UI in `public/index.template.html`, `public/style.css`, and `public/app.js`.
 - Run `npm.cmd test` after changes. The suites under `test/` cover trade-ups, import validation, Steam pricing, and standalone behavior. When standalone assets need updating, run `npm.cmd run build` to regenerate `public/index.html` and `dist/CounterS.html` from the source files.
+
+## Hosted builds
+
+Keep server.js loopback-only. Deploy only start-hosted.js on Render using the reviewed version branch and render.yaml. Preserve browser-only analysis, fixed provider destinations, request limits and same-origin checks. Run the hosted tests and verify live import, quotes and images separately from local startup. Never add credentials or log user data.

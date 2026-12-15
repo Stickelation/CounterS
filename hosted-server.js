@@ -1,0 +1,226 @@
+import http from 'node:http';
+import {isIP} from 'node:net';
+import {createHash,randomBytes} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {createLowestListingProvider} from './lib/steam-prices.js';
+import {createCsroiPriceProvider} from './lib/csroi-prices.js';
+import {createWeaponSkinLookup,importSteamFloats} from './lib/inventory-import.js';
+import {createSteamInventoryProvider} from './lib/steam-inventory.js';
+import {createSteamSkinImageProvider} from './lib/steam-skin-images.js';
+
+const read=path=>readFile(new URL(path,import.meta.url),'utf8');
+const catalog=JSON.parse(await read('./data/catalog.json'));
+const skinForName=createWeaponSkinLookup(catalog);
+const skinIds=new Set(catalog.map(s=>s.id));
+const names=new Set();
+for(const skin of catalog)for(const prefix of ['','StatTrak™ ','Souvenir ']){
+ for(const wear of ['Factory New','Minimal Wear','Field-Tested','Well-Worn','Battle-Scarred']){
+  names.add(prefix+skin.name+' ('+wear+')');
+ }
+}
+const files=new Map([
+ ['/',['text/html',(await read('./public/index.template.html')).replace('src="/app.js"','src="/hosted.js"')]],
+ ['/api/catalog',['application/json',JSON.stringify(catalog)]],
+ ['/style.css',['text/css',await read('./public/style.css')]],
+ ['/tradeup.js',['text/javascript',await read('./lib/tradeup.js')]],
+]);
+for(const file of ['app.js','hosted.js','analysis-worker.js']){
+ files.set('/'+file,['text/javascript',await read('./public/'+file)]);
+}
+import {gzipSync} from 'node:zlib';
+const compressed=new Map(Array.from(files,([path,[,data]])=>[path,gzipSync(data)]));
+const security={
+ 'Content-Security-Policy':"default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+ 'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
+ 'Cross-Origin-Resource-Policy':'same-origin','Cross-Origin-Opener-Policy':'same-origin',
+ 'Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=()',
+ 'Strict-Transport-Security':'max-age=31536000','Cache-Control':'no-store',
+};
+const routes=new Map([
+ ['/api/challenge',['GET','POST']],['/api/skin-image',['GET']],['/api/inventory',['GET']],
+ ['/api/price',['GET']],['/api/prices/cached',['POST']],['/api/prices/csroi',['POST']]
+]);
+function reject(status,message){
+ throw Object.assign(new Error(message),{publicStatus:status});
+}
+async function jsonBody(req,limit){
+ if(req.headers['content-type']?.split(';')[0].trim()!=='application/json'||req.headers['content-encoding'])reject(415,'Expected JSON.');
+ if(Number(req.headers['content-length'])>limit)reject(413,'Request too large.');
+ const chunks=[];
+ let n=0;
+ for await(const chunk of req.iterator({destroyOnReturn:false})){
+  n+=chunk.length;
+  if(n>limit)reject(413,'Request too large.');
+  chunks.push(chunk);
+ }
+ try{return JSON.parse(Buffer.concat(chunks).toString());}
+ catch{reject(400,'Invalid JSON.');}
+}
+// Upstream responses can be compressed. Bound the decoded payload before parsing.
+function limitedFetch(fetchImpl){
+ return async (url,options)=>{
+  const response=await fetchImpl(url,{...options,redirect:'error',credentials:'omit'});
+  if(!response.ok){await response.body?.cancel();return response;}
+  if(!response.body)throw Error('Empty upstream response.');
+  const max=new URL(url).pathname.startsWith('/inventory/')?12*1024*1024:65536;
+  let size=0;
+  const body=response.body.pipeThrough(new TransformStream({
+   transform(chunk,controller){
+    size+=chunk.byteLength;
+    if(size>max)throw Error('Upstream response too large.');
+    controller.enqueue(chunk);
+   }
+  }));
+  return new Response(body,{headers:response.headers,status:response.status});
+ };
+}
+function take(bucket,key,limit,time){
+ if(!bucket[key]||bucket[key].end<=time)bucket[key]={end:time+60000,count:0};
+ if(++bucket[key].count>limit)reject(429,'Too many requests. Try again in a minute.');
+}
+function trim(map,max){
+ if(map.size>=max)map.delete(map.keys().next().value);
+}
+export function createHostedServer({origin='https://counters.onrender.com',fetchImpl=fetch,now=Date.now,render=false}={}){
+ const host=new URL(origin).host;
+ const clients=new Map(),quotes=new Map(),globalLimits={};
+ const active={};
+ let sweep=0;
+ const quoteCache={
+  get(name,age=86400000){
+   const q=quotes.get(name);
+   if(q&&now()-q.cachedAt<age)return q;
+  },
+  record(name,q){trim(quotes,5000);quotes.set(name,q);}
+ };
+ const upstream=limitedFetch(fetchImpl);
+ const inventory=createSteamInventoryProvider(catalog,{fetchImpl:upstream,now});
+ const price=createLowestListingProvider({fetchImpl:upstream,now,quoteCache});
+ let retrySnapshotAt=0;
+ const snapshotProvider=createCsroiPriceProvider({fetchImpl,now,supportsName:n=>names.has(n)});
+ async function bulk(list){
+  const delay=retrySnapshotAt-now();
+  if(delay>0)throw Object.assign(Error('Snapshot unavailable.'),{status:429,retryAfter:delay/1000});
+  try{return await snapshotProvider(list);}
+  catch(error){retrySnapshotAt=now()+60000;throw error;}
+ }
+ const image=createSteamSkinImageProvider(catalog,{fetchImpl});
+ async function run(key,max,fn){
+  if((active[key]??0)>=max)reject(429,'Service busy. Try again in a minute.');
+  active[key]=(active[key]??0)+1;
+  try{return await fn();}finally{active[key]--;}
+ }
+ const server=http.createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
+  for(const [key,value] of Object.entries(security))res.setHeader(key,value);
+  const send=(status,data)=>{
+   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
+   res.end(JSON.stringify(data));
+  };
+  try{
+   if(req.url==='/api/health'&&req.method==='GET')return send(200,{ok:true,catalog:catalog.length});
+   if(req.headers.host!==host||!req.url.startsWith('/')||req.url.startsWith('//')||req.url.includes('\\'))reject(403,'Invalid host.');
+   if(req.url.length>1200)reject(414,'URL too long.');
+   const url=new URL(req.url,origin),path=url.pathname,time=now();
+   const ua=req.headers['user-agent']??'';
+   if(!ua||/bot\b|crawler|spider|headlesschrome|wget|curl\/|python-requests|scrapy/i.test(ua))reject(403,'Use a browser to open CounterS.');
+   // Only the managed deployment uses the last address added by its ingress.
+   const ip=render?req.headers['x-forwarded-for']?.split(',').at(-1).trim():req.socket.remoteAddress;
+   if(!isIP(ip))reject(403,'Missing client address.');
+   take(globalLimits,'all',6000,time);
+   if(time>=sweep){
+    sweep=time+60000;
+    for(const [address,state] of clients)if(state.last+900000<=time)clients.delete(address);
+   }
+   if(!clients.has(ip)){
+    trim(clients,4096);
+    clients.set(ip,{limits:{},until:0});
+   }
+   const client=clients.get(ip);
+   client.last=time;
+   take(client.limits,'all',600,time);
+   if(files.has(path)){
+    if(req.method!=='GET'&&req.method!=='HEAD')reject(405,'Method not allowed.');
+    const [type,data]=files.get(path);
+    if(path==='/api/catalog')take(client.limits,'catalog',15,time);
+    const gzip=/\bgzip\b/.test(req.headers['accept-encoding']??'');
+    if(gzip)res.setHeader('Content-Encoding','gzip');
+    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'private, no-cache','Vary':'Accept-Encoding'});
+    return res.end(gzip?compressed.get(path):data);
+   }
+   if(!routes.has(path))reject(404,'Not found.');
+   if(!routes.get(path).includes(req.method))reject(405,'Method not allowed.');
+   if(req.headers['sec-fetch-site']!=='same-origin'||(req.headers.origin&&req.headers.origin!==origin)||
+     (req.method==='POST'&&req.headers.origin!==origin)||
+     (path!=='/api/skin-image'&&req.headers['x-counters']!=='1'))reject(403,'Use the CounterS website.');
+   if(path==='/api/challenge'){
+    take(client.limits,'challenge',30,time);
+    if(req.method==='GET'){
+     if(client.until>time+10000)return send(200,{ready:true,remainingMs:client.until-time});
+     if(!client.puzzle||client.expires<=time){
+      client.puzzle=randomBytes(16).toString('hex');
+      client.expires=time+90000;
+     }
+     return send(200,{challenge:client.puzzle});
+    }
+    const {challenge,nonce}=await jsonBody(req,512)??{};
+    if(!client.puzzle||challenge!==client.puzzle||client.expires<=now()||
+      !Number.isSafeInteger(nonce)||nonce<0||nonce>=1000000||
+      createHash('sha256').update(challenge+':'+nonce).digest().readUInt16BE()>=16)reject(403,'Browser check failed.');
+    client.puzzle=null;
+    client.until=now()+900000;
+    return send(200,{ready:true,remainingMs:900000});
+   }
+   if(client.until<=time)reject(428,'Browser check required.');
+   if(path==='/api/skin-image'){
+    const id=url.searchParams.get('id');
+    if(!skinIds.has(id))reject(404,'Unsupported image.');
+    take(client.limits,'image',180,time);
+    take(globalLimits,'image',600,time);
+    const result=await run('image',24,()=>image(id));
+    res.writeHead(200,{'Content-Type':'image/png','Cache-Control':result.cacheControl});
+    return res.end(result.body);
+   }
+   if(path==='/api/inventory'){
+    const id=url.searchParams.get('steamId');
+    if(!/^\d{17}$/.test(id??''))reject(400,'Enter a 17-digit SteamID64.');
+    take(client.limits,'inventory',4,time);
+    take(globalLimits,'inventory',20,time);
+    const snapshot=await run('inventory',3,()=>inventory(id));
+    if(url.searchParams.get('format')==='workspace'){
+     try{return send(200,importSteamFloats(snapshot,catalog,{publicInventory:true}));}
+     catch{reject(400,'No supported skins with valid floats or inventory too large.');}
+    }
+    return send(200,{items:snapshot.inventory.map(({assetId,market_hash_name:name,float})=>({
+     assetId,skinId:skinForName(name).id,name,float,stattrak:name.startsWith('StatTrak™ '),souvenir:name.startsWith('Souvenir ')
+    }))});
+   }
+   if(path==='/api/price'){
+    const name=url.searchParams.get('name');
+    if(!names.has(name))reject(400,'Unsupported listing.');
+    take(client.limits,'price',60,time);
+    take(globalLimits,'price',240,time);
+    return send(200,await run('price',5,()=>price(name)));
+   }
+   take(client.limits,'batch',12,time);
+   take(globalLimits,'batch',120,time);
+   return await run('batch',6,async()=>{
+    const list=(await jsonBody(req,1024*1024))?.names;
+    if(!Array.isArray(list)||list.length>15000||list.some(n=>typeof n!=='string'||!names.has(n)))reject(400,'Invalid listing names.');
+    const unique=[...new Set(list)];
+    if(path==='/api/prices/csroi')return send(200,await bulk(unique));
+    return send(200,Object.fromEntries(unique.map(n=>[n,quoteCache.get(n)]).filter(([,q])=>q)));
+   });
+  }catch(error){
+   if(res.headersSent||res.destroyed)return res.destroy();
+   const status=error.publicStatus??([403,404,429,502].includes(error.status)?error.status:502);
+   if(status===429)res.setHeader('Retry-After',String(Math.ceil(error.retryAfter||60)));
+   if(!req.complete)res.setHeader('Connection','close');
+   send(status,{error:error.publicStatus?error.message:status===429?'Rate limited. Please wait before retrying.':
+    status===403?'Inventory unavailable or private.':status===404?'Listing unavailable.':'Market service unavailable.'});
+  }
+ });
+ server.maxConnections=128;
+ server.maxRequestsPerSocket=100;
+ server.setTimeout(45000);
+ return server;
+}

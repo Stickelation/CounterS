@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {once} from 'node:events';
+import http from 'node:http';
+import {test} from 'node:test';
+import {createHostedServer} from '../hosted-server.js';
+
+const origin='https://counters.example';
+const host=new URL(origin).host;
+const browser='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const browserHeaders={'Sec-Fetch-Site':'same-origin','X-CounterS':'1'};
+const fixtureName='AK-47 | Uncharted (Factory New)';
+const fixtureSteamId='76561198000000000';
+const inventoryPath='/api/inventory?steamId='+fixtureSteamId+'&format=workspace';
+const pricePath='/api/price?name='+encodeURIComponent(fixtureName);
+
+async function listen(t,fetchImpl=async()=>{throw Error('Unexpected vendor request.');}){
+ let time=Date.parse('2026-12-14T12:00:00Z');
+ const server=createHostedServer({origin,now:()=>time,fetchImpl});
+ server.listen(0,'127.0.0.1');
+ await once(server,'listening');
+ const {port,address}=server.address();
+ assert.equal(address,'127.0.0.1');
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
+ function request(path,{method='GET',body,headers={},userAgent=browser,hostname=host}={}){
+  return new Promise((resolve,reject)=>{
+   const req=http.request({hostname:'127.0.0.1',port,path,method,headers:{
+    Host:hostname,...(userAgent?{'User-Agent':userAgent}:{}),...headers,
+   }},async res=>{
+    try{
+     const chunks=[];
+     for await(const chunk of res)chunks.push(chunk);
+     const bytes=Buffer.concat(chunks);
+     resolve({status:res.statusCode,headers:res.headers,bytes,text:bytes.toString('utf8'),json:()=>JSON.parse(bytes.toString('utf8'))});
+    }catch(error){reject(error);}
+   });
+   req.on('error',reject);
+   req.setTimeout(5_000,()=>req.destroy(Error('Loopback fixture timed out.')));
+   req.end(body);
+  });
+ }
+ const authenticated=path=>request(path,{headers:browserHeaders});
+ function post(path,data,headers={}){
+  return request(path,{method:'POST',body:JSON.stringify(data),headers:{
+   ...browserHeaders,Origin:origin,'Content-Type':'application/json',...headers,
+  }});
+ }
+ return {request,authenticated,post,advance:ms=>{time+=ms;}};
+}
+
+function fixtureProof(challenge){
+ for(let nonce=0;nonce<100_000;nonce++){
+  const sum=createHash('sha256').update(challenge+':'+nonce).digest();
+  if(sum[0]===0&&sum[1]<16)return {challenge,nonce};
+ }
+ assert.fail('No valid proof was found for a local fixture challenge.');
+}
+
+async function verifyBrowser(client){
+ const start=await client.authenticated('/api/challenge');
+ assert.equal(start.status,200);
+ const {challenge}=start.json();
+ assert.equal(typeof challenge,'string');
+ const proof=fixtureProof(challenge);
+ assert.equal((await client.post('/api/challenge',{challenge,nonce:-1})).status,403);
+ const response=await client.post('/api/challenge',proof);
+ assert.equal(response.status,200);
+ assert.deepEqual(response.json(),{ready:true,remainingMs:900_000});
+ return proof;
+}
+
+test('hosted entrypoint allows browser assets, denies bots and never serves project files or server-side analysis',async t=>{
+ const client=await listen(t);
+ const health=await client.request('/api/health',{hostname:'unknown.example',userAgent:''});
+ assert.equal(health.status,200);
+ assert.equal(health.json().ok,true);
+ assert.equal((await client.request('/',{hostname:'unknown.example'})).status,403);
+ assert.equal((await client.request('/',{userAgent:''})).status,403);
+ assert.equal((await client.request('/',{userAgent:'Googlebot'})).status,403);
+
+ const page=await client.request('/');
+ assert.equal(page.status,200);
+ assert.match(page.headers['content-type'],/text\/html/);
+ assert.match(page.text,/\/hosted\.js/);
+ assert.match(page.headers['content-security-policy'],/default-src 'none'/);
+ assert.match(page.headers['content-security-policy'],/worker-src 'self'/);
+ assert.match(page.headers['content-security-policy'],/frame-ancestors 'none'/);
+ assert.equal(page.headers['x-content-type-options'],'nosniff');
+ const catalog=await client.request('/api/catalog');
+ assert.equal(catalog.status,200);
+ assert.ok(catalog.json().some(skin=>skin.name==='AK-47 | Uncharted'));
+ for(const path of ['/hosted.js','/app.js','/analysis-worker.js','/tradeup.js','/style.css']){
+  assert.equal((await client.request(path)).status,200,path);
+ }
+ for(const path of ['/README.md','/package.json','/server.js','/data/catalog.json','/dist/CounterS.html']){
+  assert.equal((await client.request(path)).status,404,path);
+ }
+ assert.equal((await client.post('/api/analyze',{inventory:[],prices:{}})).status,404);
+});
+
+test('browser proof gates protected requests, rejects replay and expires',async t=>{
+ let calls=0;
+ const client=await listen(t,async(url,options)=>{
+  calls++;
+  const address=new URL(url);
+  assert.equal(address.origin,'https://steamcommunity.com');
+  assert.equal(address.pathname,'/market/priceoverview/');
+  assert.equal(address.searchParams.get('market_hash_name'),fixtureName);
+  assert.equal(options.redirect,'error');
+  return Response.json({success:true,lowest_price:'$1.23'});
+ });
+ assert.equal((await client.authenticated(pricePath)).status,428);
+ const missingBrowserMetadata=await client.request('/api/challenge');
+ assert.notEqual(missingBrowserMetadata.status,200);
+ const denied=await client.request(pricePath,{headers:{...browserHeaders,'Sec-Fetch-Site':'cross-site'}});
+ assert.ok([403,428].includes(denied.status));
+ assert.equal(calls,0);
+
+ const proof=await verifyBrowser(client);
+ assert.deepEqual((await client.authenticated('/api/challenge')).json(),{ready:true,remainingMs:900_000});
+ assert.equal((await client.post('/api/challenge',proof)).status,403);
+ assert.equal((await client.post('/api/prices/cached',{names:[fixtureName]},{Origin:'https://other.example'})).status,403);
+ const quoted=await client.authenticated(pricePath);
+ assert.equal(quoted.status,200);
+ assert.equal(quoted.json().price,1.23);
+ assert.equal(quoted.json().source,'steam-lowest-listing');
+ assert.equal(calls,1);
+
+ client.advance(13*60_000);
+ assert.deepEqual((await client.authenticated('/api/challenge')).json(),{ready:true,remainingMs:120_000});
+ client.advance(120_001);
+ assert.equal((await client.authenticated(pricePath)).status,428);
+ assert.equal(calls,1);
+});
+
+test('hosted inventory limit uses the local peer and resets after one minute',async t=>{
+ let calls=0;
+ const client=await listen(t,async(url,options)=>{
+  calls++;
+  const address=new URL(url);
+  assert.equal(address.origin,'https://steamcommunity.com');
+  assert.equal(address.pathname,'/inventory/'+fixtureSteamId+'/730/2');
+  assert.equal(options.redirect,'error');
+  return Response.json({
+   success:1,
+   assets:[{appid:730,contextid:'2',assetid:'250',classid:'81',instanceid:'5'}],
+   descriptions:[{classid:'81',instanceid:'5',market_hash_name:fixtureName}],
+   asset_properties:[{assetid:'250',asset_properties:[{propertyid:2,float_value:'0.032511178404092789'}]}],
+  });
+ });
+ await verifyBrowser(client);
+ for(let i=0;i<4;i++){
+  const loaded=await client.authenticated(inventoryPath);
+  assert.equal(loaded.status,200);
+  assert.equal(loaded.json().inventory[0].float,.032511178404092789);
+  client.advance(2_001);
+ }
+ const blocked=await client.request(inventoryPath,{headers:{...browserHeaders,'X-Forwarded-For':'192.0.2.23'}});
+ assert.equal(blocked.status,429);
+ assert.ok(Number(blocked.headers['retry-after'])>0);
+ assert.equal(calls,4);
+ client.advance(60_001);
+ assert.equal((await client.authenticated(inventoryPath)).status,200);
+ assert.equal(calls,5);
+});
+
+test('hosted quote and thumbnail routes keep vendor requests fixed and reject unsupported data',async t=>{
+ const vendors=[];
+ const png=Buffer.from([137,80,78,71,13,10,26,10,1,2,3]);
+ const client=await listen(t,async(url,options)=>{
+  const address=new URL(url);
+  vendors.push(address.href);
+  assert.equal(options.credentials,'omit');
+  assert.equal(options.redirect,'error');
+  assert.equal(options.body,undefined);
+  if(address.href==='https://csroi.com/pricing.json')return Response.json({
+   [fixtureName]:{steam:{last_24h:2.5}},
+  });
+  assert.equal(address.origin,'https://community.akamai.steamstatic.com');
+  assert.match(address.pathname,/^\/economy\/image\/[A-Za-z0-9_-]+$/);
+  return new Response(png,{headers:{'Content-Type':'image/png','Cache-Control':'public,max-age=3600'}});
+ });
+ const catalog=(await client.request('/api/catalog')).json();
+ const skin=catalog.find(item=>item.name==='AK-47 | Uncharted');
+ assert.ok(skin?.image);
+ const imagePath='/api/skin-image?id='+encodeURIComponent(skin.id);
+ const nativeImageHeaders={'Sec-Fetch-Site':'same-origin'};
+ assert.equal((await client.request(imagePath,{headers:nativeImageHeaders})).status,428);
+ assert.deepEqual(vendors,[]);
+
+ await verifyBrowser(client);
+ assert.equal((await client.post('/api/prices/csroi',{names:[fixtureName]},{'Content-Type':'text/plain'})).status,415);
+ assert.equal((await client.post('/api/prices/csroi',{names:['Unsupported fixture']})).status,400);
+ const invalid=await client.request('/api/prices/csroi',{method:'POST',body:'{',headers:{
+  ...browserHeaders,Origin:origin,'Content-Type':'application/json',
+ }});
+ assert.equal(invalid.status,400);
+ const oversized=await client.request('/api/prices/csroi',{method:'POST',body:' '.repeat(1_048_577),headers:{
+  ...browserHeaders,Origin:origin,'Content-Type':'application/json',
+ }});
+ assert.equal(oversized.status,413);
+ assert.equal((await client.request('/api/skin-image?id=unsupported',{headers:nativeImageHeaders})).status,404);
+ assert.deepEqual(vendors,[]);
+
+ const bulk=await client.post('/api/prices/csroi',{names:[fixtureName,fixtureName]});
+ assert.equal(bulk.status,200);
+ assert.deepEqual(Object.keys(bulk.json().quotes),[fixtureName]);
+ assert.equal(bulk.json().quotes[fixtureName].source,'csroi-estimate');
+ assert.equal(bulk.json().quotes[fixtureName].price,2.5);
+ const image=await client.request(imagePath,{headers:nativeImageHeaders});
+ assert.equal(image.status,200);
+ assert.equal(image.headers['content-type'],'image/png');
+ assert.deepEqual(image.bytes,png);
+ assert.deepEqual(vendors,['https://csroi.com/pricing.json',skin.image]);
+});
+
+test('a failed hosted CSROI download is backstopped for one minute before a retry',async t=>{
+ let downloads=0;
+ const client=await listen(t,async(url)=>{
+  assert.equal(String(url),'https://csroi.com/pricing.json');
+  downloads++;
+  if(downloads===1)return new Response(null,{status:503});
+  return Response.json({[fixtureName]:{steam:{last_24h:2.5}}});
+ });
+ await verifyBrowser(client);
+ const query=()=>client.post('/api/prices/csroi',{names:[fixtureName]});
+ assert.equal((await query()).status,502);
+ assert.equal(downloads,1);
+ client.advance(59_999);
+ const waiting=await query();
+ assert.equal(waiting.status,429);
+ assert.ok(Number(waiting.headers['retry-after'])>0);
+ assert.equal(downloads,1);
+
+ client.advance(1);
+ const recovered=await query();
+ assert.equal(recovered.status,200);
+ assert.equal(recovered.json().quotes[fixtureName].price,2.5);
+ assert.equal((await query()).status,200);
+ assert.equal(downloads,2);
+});

@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: counters-cs2
+    runtime: node
+    plan: free
+    branch: V1.7
+    autoDeployTrigger: off
+    buildCommand: node --check start-hosted.js && node --check hosted-server.js
+    startCommand: node start-hosted.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: ">=24.5.0 <25.0.0"

@@ -1,6 +1,6 @@
 # CounterS
 
-A local web app for exploring CS2 trade-up contracts using your inventory's exact floats. Pricing defaults to Steam's lowest advertised prices, with CSROI bulk estimates available as an option. It requires Node.js 24.5 or newer and uses no third-party runtime dependencies or API keys.
+A web app for exploring CS2 trade-up contracts using your inventory's exact floats. Pricing defaults to Steam's lowest advertised prices, with CSROI bulk estimates available as an option. It requires Node.js 24.5 or newer and uses no third-party runtime dependencies or API keys.
 
 ```sh
 npm start
@@ -118,3 +118,13 @@ Normalized mode averages `(input float − input skin min) / (input skin max −
 ## Catalog attribution
 
 The bundled 1,455-entry single-collection weapon-finish catalog derives from [ByMykel/CSGO-API](https://github.com/ByMykel/CSGO-API), retrieved October 21, 2026. Its MIT license is in `data/CATALOG-LICENSE`. The running server loads contract thumbnails from the Steam CDN using the bundled catalog. Standalone contract details show skin names and values. This app is not affiliated with Valve. Project license: GPL-3.0, see `LICENSE`.
+
+## Public hosting on Render
+
+The local server stays on loopback. Never tunnel it or deploy `server.js`. For the separate hosted build use the [Render Blueprint](https://render.com/docs/blueprint-spec) in `render.yaml` from the reviewed V1.7 branch. Choose a single Free web service, manual deployments and the assigned HTTPS onrender.com hostname. No keys, payment information, database or persistent disk are needed. Run `npm test` locally before deployment. Check `/api/health`, then verify a public import, prices, contract details and images in a browser after each release.
+
+Anyone with the URL can use the app. Contract analysis runs in a browser worker. Saved inventory and overrides stay in browser storage, so clear site data on shared devices. The host processes public Steam IDs, inventory responses, requested listing names and image IDs. URLs may appear in provider logs. Steam receives inventory and listing requests. The CSROI snapshot request sends no user data.
+
+[Render DDoS protection](https://render.com/docs/ddos-protection) supplements application limits. Live endpoints require same-origin requests and a short browser computation. Obvious crawlers are rejected. Verification and quotas are shared by address, using the last forwarded address on Render. Shared networks can hit limits together. Global quotas and concurrency limits also apply. Verification deters basic automation and cannot establish identity or stop all bots. The public health check returns only readiness and catalog size.
+
+[Free services](https://render.com/docs/free) sleep after 15 idle minutes and can take about a minute to wake. Usage quotas apply. In-memory limits, verification and caches reset on restart. Steam may throttle or block shared hosting addresses. A healthy page alone does not establish live market access.

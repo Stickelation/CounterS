@@ -10,7 +10,7 @@ let catalog,worker,calculating=false,verifiedUntil=0,verification;
 async function request(path,{method='GET',body,signal}={}){
  const headers=path==='/api/catalog'?{}:{...browserHeaders};
  if(method==='POST')headers['Content-Type']='application/json';
- const response=await fetch(path,{method,body,headers,signal,credentials:'omit',redirect:'error',mode:'same-origin'});
+ const response=await fetch(path,{method,body,headers,signal,credentials:'omit',redirect:'error',mode:'same-origin',referrerPolicy:'same-origin'});
  if(!response.ok){
   const data=await response.json().catch(()=>null);
   throw Object.assign(Error(data?.error||'Request failed.'),{
@@ -101,7 +101,7 @@ async function thumbnail(path){
   await verify();
   let response;
   try{
-   response=await fetch(path,{headers:browserHeaders,mode:'same-origin',credentials:'omit',redirect:'error'});
+   response=await fetch(path,{headers:browserHeaders,mode:'same-origin',referrerPolicy:'same-origin',credentials:'omit',redirect:'error'});
    if(response.ok){
     if(response.headers.get('content-type')!=='image/png')return;
     const blob=await response.blob();

@@ -59,6 +59,7 @@ test('hosted browser analyzes real contracts in its worker and cancels without s
   assert.equal(path,'/api/catalog');
   assert.equal(options.credentials,'omit');
   assert.equal(options.mode,'same-origin');
+  assert.equal(options.referrerPolicy,'same-origin');
   assert.deepEqual(Object.keys(options.headers),[]);
   return Response.json(catalog);
  });
@@ -98,6 +99,7 @@ test('hosted transport proves through its own origin, retries one expired proof 
   calls.push([options.method,path.split('?')[0]]);
   assert.equal(options.credentials,'omit');
   assert.equal(options.mode,'same-origin');
+  assert.equal(options.referrerPolicy,'same-origin');
   assert.equal(options.redirect,'error');
   assert.equal(options.headers['X-CounterS'],'1');
   assert.match(options.headers['X-CounterS-Page'],/^[a-f0-9]{32}$/);
@@ -208,6 +210,7 @@ test('hosted thumbnails share one verified fetch per skin, recover once from 428
  const {hostedImages}=boot(async(path,options)=>{
   calls.push(path);
   assert.equal(options.mode,'same-origin');
+  assert.equal(options.referrerPolicy,'same-origin');
   assert.equal(options.credentials,'omit');
   assert.equal(options.redirect,'error');
   if(path==='/api/challenge')return Response.json({ready:true,remainingMs:900_000});

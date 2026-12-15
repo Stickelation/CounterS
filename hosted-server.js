@@ -40,6 +40,21 @@ const routes=new Map([
  ['/api/challenge',['GET','POST']],['/api/skin-image',['GET']],['/api/inventory',['GET']],
  ['/api/price',['GET']],['/api/prices/cached',['POST']],['/api/prices/csroi',['POST']]
 ]);
+// Privacy settings can suppress Origin on same-origin POSTs. Require
+// independent browser evidence and always reject contradictory headers.
+function isSiteRequest(req,origin){
+ const {origin:source,referer,'sec-fetch-site':site}=req.headers;
+ if(req.headers['x-counters']!=='1')return false;
+ if(site!==undefined&&site!=='same-origin')return false;
+ if(source!==undefined&&source!=='null'&&source!==origin)return false;
+ if(referer!==undefined){
+  try{if(new URL(referer).origin!==origin)return false;}
+  catch{return false;}
+ }
+ if(site==='same-origin'||source===origin)return true;
+ return req.method==='GET'&&source===undefined&&referer!==undefined;
+}
+
 function reject(status,message){
  throw Object.assign(new Error(message),{publicStatus:status});
 }
@@ -150,9 +165,10 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    }
    if(!routes.has(path))reject(404,'Not found.');
    if(!routes.get(path).includes(req.method))reject(405,'Method not allowed.');
-   if(req.headers['sec-fetch-site']!=='same-origin'||(req.headers.origin&&req.headers.origin!==origin)||
-     (req.method==='POST'&&req.headers.origin!==origin)||
-     req.headers['x-counters']!=='1')reject(403,'Use the CounterS website.');
+   if(!isSiteRequest(req,origin)){
+    const step=path==='/api/challenge'?'Browser verification':path==='/api/inventory'?'Inventory request':'Live request';
+    reject(403,step+' blocked by CounterS before contacting the provider. Reload the page and try again.');
+   }
    // Render can forward parallel requests through different addresses.
    // Keep verification per document and enforce address quotas independently.
    const pageId=req.headers['x-counters-page'];

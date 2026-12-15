@@ -195,8 +195,8 @@ test('hosted quote and thumbnail routes keep vendor requests fixed and reject un
   ...browserHeaders,Origin:origin,'Content-Type':'application/json',
  }});
  assert.equal(invalid.status,400);
- const oversized=await client.request('/api/prices/csroi',{method:'POST',body:' '.repeat(1_048_577),headers:{
-  ...browserHeaders,Origin:origin,'Content-Type':'application/json',
+ const oversized=await client.request('/api/prices/csroi',{method:'POST',headers:{
+  ...browserHeaders,Origin:origin,'Content-Type':'application/json','Content-Length':'1048577',
  }});
  assert.equal(oversized.status,413);
  assert.equal((await client.request('/api/skin-image?id=unsupported',{headers:nativeImageHeaders})).status,404);
@@ -238,4 +238,53 @@ test('a failed hosted CSROI download is backstopped for one minute before a retr
  assert.equal(recovered.json().quotes[fixtureName].price,2.5);
  assert.equal((await query()).status,200);
  assert.equal(downloads,2);
+});
+
+test('hosted same-origin requests tolerate browser metadata variations without weakening guards',async t=>{
+ const client=await listen(t);
+ const userAgent='Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0';
+ const markers={'X-CounterS':'1','X-CounterS-Page':'b'.repeat(32)};
+ const sameOrigin={...markers,'Sec-Fetch-Site':'same-origin'};
+ function get(path,headers){
+  return client.request(path,{userAgent,headers});
+ }
+ function post(path,data,headers){
+  return client.request(path,{userAgent,method:'POST',body:JSON.stringify(data),headers:{
+   'Content-Type':'application/json',...headers,
+  }});
+ }
+
+ const start=await get('/api/challenge',sameOrigin);
+ assert.equal(start.status,200);
+ const proof=fixtureProof(start.json().challenge);
+ const confirmed=await post('/api/challenge',proof,{...sameOrigin,Origin:'null'});
+ assert.equal(confirmed.status,200,'A null Origin carries same-origin fetch metadata.');
+ assert.equal(confirmed.json().ready,true);
+
+ for(const headers of [
+  {...sameOrigin,Origin:origin},
+  {...sameOrigin,Origin:'null'},
+  {...markers,Origin:origin},
+ ]){
+  const result=await post('/api/prices/cached',{names:[fixtureName]},headers);
+  assert.equal(result.status,200);
+  assert.deepEqual(result.json(),{});
+ }
+ const legacySameOrigin=await get('/api/challenge',{...markers,Referer:origin+'/'});
+ assert.equal(legacySameOrigin.status,200);
+ assert.equal(legacySameOrigin.json().ready,true);
+
+ for(const headers of [
+  {...sameOrigin,Origin:origin,'Sec-Fetch-Site':'cross-site'},
+  {...sameOrigin,Origin:'https://other.example'},
+  {...sameOrigin,Origin:origin,Referer:'https://other.example/'},
+  {...markers,Origin:'null',Referer:origin+'/'},
+  {...markers,Referer:origin+'/'},
+  {'X-CounterS-Page':markers['X-CounterS-Page'],'Sec-Fetch-Site':'same-origin',Origin:origin},
+  {'X-CounterS':'1','Sec-Fetch-Site':'same-origin',Origin:origin},
+ ]){
+  assert.equal((await post('/api/prices/cached',{names:[fixtureName]},headers)).status,403);
+ }
+ assert.equal((await get('/api/challenge',{...markers,Referer:'https://other.example/'})).status,403);
+ assert.equal((await get('/api/challenge',{...markers,Referer:'https://counters.example.other.example/'})).status,403);
 });

@@ -130,3 +130,5 @@ Anyone with the URL can use the app. Contract analysis runs in a browser worker.
 [Free services](https://render.com/docs/free) sleep after 15 idle minutes and can take about a minute to wake. Usage quotas apply. In-memory limits, verification and caches reset on restart. Steam may throttle or block shared hosting addresses. A healthy page alone does not establish live market access.
 
 The image service caches up to 16 MiB of validated public PNGs in memory, honors cache expiry and pauses uncached fetches on Steam rate limits. Hosted contract details fetch each distinct thumbnail once per view, with up to three downloads at a time. A stale browser check or temporary gateway error can trigger one retry. Rate-limited responses are never retried automatically.
+
+If a browser blocks an import before Steam is contacted, open the HTTPS site in a new tab to reload the hosted client. Live requests send referrer information only to the same origin. The server accepts a suppressed Origin when the browser confirms a same-origin request. Explicit cross-site requests are rejected.

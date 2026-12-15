@@ -128,3 +128,5 @@ Anyone with the URL can use the app. Contract analysis runs in a browser worker.
 [Render DDoS protection](https://render.com/docs/ddos-protection) supplements application limits. Live endpoints require same-origin requests and a short browser computation. Obvious crawlers are rejected. Verification and quotas are shared by address, using the last forwarded address on Render. Shared networks can hit limits together. Global quotas and concurrency limits also apply. Verification deters basic automation and cannot establish identity or stop all bots. The public health check returns only readiness and catalog size.
 
 [Free services](https://render.com/docs/free) sleep after 15 idle minutes and can take about a minute to wake. Usage quotas apply. In-memory limits, verification and caches reset on restart. Steam may throttle or block shared hosting addresses. A healthy page alone does not establish live market access.
+
+Hosted contract details fetch each distinct thumbnail once per view, with up to three downloads at a time. A stale browser check or temporary gateway error can trigger one retry. Rate-limited responses are never retried automatically.

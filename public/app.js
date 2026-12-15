@@ -255,8 +255,25 @@ function refresh(){
   result.truncated?'Sampled rankings':BigInt(result.pruned??0)>0n?'Exact rankings · bounded search':'Exact rankings · exhaustive search';
  drawInventory(selected);drawResults(missing);
 }
-function drawResults(missing){
+let expandedContract=null;
+function syncInspectButtons(){
+ let opener;
+ document.querySelectorAll('.inspect').forEach(button=>{
+  const expanded=expandedContract!==null&&result.best[Number(button.dataset.index)]===expandedContract;
+  button.ariaExpanded=String(expanded);
+  button.textContent=expanded?'Hide contract':'View contract';
+  if(expanded)opener=button;
+ });
+ return opener;
+}
+function closeDetails(){
+ expandedContract=null;
  $('#details').innerHTML='';
+ $('#details').onchange=null;
+ $('#details').onclick=null;
+}
+function drawResults(missing){
+ closeDetails();
  if(priceRefresh){$('#results').innerHTML='<p class="empty">Rankings appear once pricing is complete.</p>';return;}
  if(state.inventory.length&&!scopedInventory().length){$('#results').innerHTML='<p class="empty">No skins match this scope.</p>';return;}
  if(state.inventory.length&&statTrakControl.checked&&!priceableInventory().length){$('#results').innerHTML='<p class="empty">No standard skins match this scope.</p>';return;}
@@ -272,8 +289,13 @@ function drawResults(missing){
  const warning=result.truncated
   ?`<p class="warning">Scored ${result.checked.toLocaleString()} of ${total.toLocaleString()} combinations.${skipped} Unchecked combinations may rank higher.</p>`
   :skipped?`<p>${skipped}</p>`:'';
- $('#results').innerHTML=warning+(result.best.length?result.best.map((base,n)=>{const c=scenario(base);const names=[...new Set(c.inputs.map(i=>skin(i).collectionName.replace(/^The /,'')))];return `<article class="contract-card"><span class="rank">${String(n+1).padStart(2,'0')}</span><div class="contract-info"><strong>${esc(names.join(' + '))}</strong><p>${esc(['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified'][skin(c.inputs[0]).rarity])} → next tier · ${c.inputs[0].stattrak?'StatTrak':'Standard'} · ${c.outcomes.length} possible outputs${c.edited?' · Edited outputs · original rank':''}</p></div><div class="contract-metrics"><div class="contract-metric"><small>INPUT VALUE</small><strong>${money(c.cost)}</strong></div><div class="contract-metric"><small>EXPECTED OUTPUT</small><strong>${money(c.expected)}</strong></div><div class="contract-metric roi"><small>GROSS ROI</small><strong class="${c.grossRoi<0?'negative':''}">${pct(c.grossRoi)}</strong></div></div><button class="secondary inspect" data-index="${n}">View contract</button></article>`;}).join(''):`<div class="empty"><p>${result.checked?'Missing prices. Refresh Steam prices to calculate ROI.':'Requires 10 skins of the same rarity and StatTrak status, with floats.'}</p></div>`);
- document.querySelectorAll('.inspect').forEach(b=>b.onclick=()=>details(result.best[Number(b.dataset.index)]));
+ $('#results').innerHTML=warning+(result.best.length?result.best.map((base,n)=>{const c=scenario(base);const names=[...new Set(c.inputs.map(i=>skin(i).collectionName.replace(/^The /,'')))];return `<article class="contract-card"><span class="rank">${String(n+1).padStart(2,'0')}</span><div class="contract-info"><strong>${esc(names.join(' + '))}</strong><p>${esc(['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified'][skin(c.inputs[0]).rarity])} → next tier · ${c.inputs[0].stattrak?'StatTrak':'Standard'} · ${c.outcomes.length} possible outputs${c.edited?' · Edited outputs · original rank':''}</p></div><div class="contract-metrics"><div class="contract-metric"><small>INPUT VALUE</small><strong>${money(c.cost)}</strong></div><div class="contract-metric"><small>EXPECTED OUTPUT</small><strong>${money(c.expected)}</strong></div><div class="contract-metric roi"><small>GROSS ROI</small><strong class="${c.grossRoi<0?'negative':''}">${pct(c.grossRoi)}</strong></div></div><button class="secondary inspect" aria-controls="details" aria-expanded="false" data-index="${n}">View contract</button></article>`;}).join(''):`<div class="empty"><p>${result.checked?'Missing prices. Refresh Steam prices to calculate ROI.':'Requires 10 skins of the same rarity and StatTrak status, with floats.'}</p></div>`);
+ document.querySelectorAll('.inspect').forEach(button=>button.onclick=()=>{
+  const contract=result.best[Number(button.dataset.index)];
+  if(contract!==expandedContract)return details(contract);
+  closeDetails();
+  syncInspectButtons();
+ });
 }
 function provenance(q){
  if(!q)return 'Missing quote';
@@ -319,7 +341,7 @@ function readPrice(field){
   throw Error('Enter a positive USD price with up to two decimal places, or clear the field to reset it.');
  return Number(value);
 }
-async function changeAssetPrice(field,openContract){
+async function changeAssetPrice(field){
  if(inventoryBusy||analyzing||priceRefresh)return;
  const item=state.inventory.find(row=>String(row.assetId)===field.dataset.assetPrice);
  if(!item)return;
@@ -339,6 +361,7 @@ async function changeAssetPrice(field,openContract){
   const analysis=await analyzeWorkspace({...state,inventory:scopedInventory().map(replace)});
   state.inventory=state.inventory.map(replace);
   result=analysis;
+  const openContract=expandedContract;
   refresh();
   announceResults();
   persist();
@@ -362,7 +385,7 @@ function commitOnEnter(event){
 $('#inventory-grid').onkeydown=commitOnEnter;
 $('#details').onkeydown=commitOnEnter;
 function editContractPrice(base,target){
- if(target.dataset.assetPrice!==undefined)return changeAssetPrice(target,base);
+ if(target.dataset.assetPrice!==undefined)return changeAssetPrice(target);
  const index=Number(target.dataset.outputPrice);
  if(!Number.isInteger(index)||!base.outcomes[index]||inventoryBusy||analyzing||priceRefresh)return;
  const outcome=base.outcomes[index].skinId;
@@ -382,6 +405,8 @@ function editContractPrice(base,target){
  }
 }
 function details(base,scroll=true){
+ expandedContract=base;
+ const opener=syncInspectButtons();
  const c=scenario(base);
  const panel=$('#details');
  const inputs=c.inputs.map(i=>{
@@ -398,7 +423,15 @@ function details(base,scroll=true){
   <div class="table-wrap"><table><thead><tr><th>Skin / asset</th><th>Float</th><th>Price / source</th></tr></thead><tbody>${inputs}</tbody></table></div>
   <div class="table-label">Outputs</div>
   <div class="table-wrap"><table><thead><tr><th>Output skin</th><th>Float</th><th>Probability</th><th>Price / source</th><th>EV contribution</th></tr></thead><tbody>${outputs}</tbody></table></div>
+  <button type="button" class="secondary collapse-contract" aria-controls="details"><span aria-hidden="true">↑</span> Collapse contract</button>
  </div>`;
+ panel.onclick=({target})=>{
+  if(!target.closest('.collapse-contract'))return;
+  closeDetails();
+  syncInspectButtons();
+  opener.focus({preventScroll:true});
+  opener.scrollIntoView({block:'center'});
+ };
  panel.onchange=({target})=>editContractPrice(base,target);
  panel.querySelectorAll('.contract-skin-image').forEach(img=>img.addEventListener('error',()=>img.remove(),{once:true}));
  if(typeof globalThis.CounterSHostedImages==='function')globalThis.CounterSHostedImages(panel);

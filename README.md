@@ -86,6 +86,8 @@ CounterS marks inputs and potential outputs below 0.01 as **Low float**. The Ste
 
 ### Edit prices
 
+**View contract** opens the inputs and outcomes below the rankings. Select **Hide contract** to close them, or use **↑ Collapse contract** at the bottom to return to that ranking. Switching contracts keeps your output edits for the current analysis.
+
 In **Inventory items** or **View contract**, edit a USD price and press Enter or leave the field. Clear the field to restore the current quote. No separate appraisal form is required.
 
 - **Input prices** apply to one physical skin, including a manual entry. CounterS recalculates inventory value and both ranking views. Overrides are saved in the workspace, apply across price sources and survive public reloads when the same asset and float return. The original market quotes stay separate.

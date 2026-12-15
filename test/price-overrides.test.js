@@ -50,7 +50,7 @@ async function openApp(storage,{refreshedInventory}={}){
   return field;
  }
  const buttons=[element('.inspect-first'),element('.inspect-second')];
- buttons.forEach((button,index)=>{button.dataset={index};});
+ buttons.forEach((button,index)=>{button.dataset={index};button.focus=()=>{button.focused=true;};});
  await runInNewContext(`(async()=>{\n${app}\n})()`,{
   document:{querySelector:element,querySelectorAll:selector=>selector==='.inspect'?buttons:selector==='.price-field input'?editors:[]},
   location:new URL('http://127.0.0.1:3000/'),URL,URLSearchParams,AbortController,
@@ -136,6 +136,34 @@ test('asset-specific inventory prices recalculate both StatTrak views and persis
  assert.equal(reloaded.element('#roi').textContent,'+50.00%');
  assert.deepEqual(reloaded.workspace.prices,prices);
  assert.deepEqual(reloaded.workspace.csroiPrices,csroiPrices);
+});
+
+test('contract details toggle, switch and return focus without losing output edits',async()=>{
+ const ui=await openApp(createStorage());
+ const first=ui.element('.inspect-first'),second=ui.element('.inspect-second');
+ const panel=ui.element('#details');
+ const requests=ui.requests.length;
+ assert.match(ui.element('#results').innerHTML,/aria-controls="details" aria-expanded="false"/);
+ ui.view(0);
+ assert.equal(first.ariaExpanded,'true');
+ assert.equal(first.textContent,'Hide contract');
+ await ui.editOutput(0,'6.00');
+ ui.view(1);
+ assert.equal(first.ariaExpanded,'false');
+ assert.equal(second.ariaExpanded,'true');
+ assert.doesNotMatch(panel.innerHTML,/Edited outputs/);
+ ui.view(1);
+ assert.equal(panel.innerHTML,'');
+ assert.equal(second.ariaExpanded,'false');
+ ui.view(0);
+ assert.match(panel.innerHTML,/Edited outputs/);
+ assert.match(panel.innerHTML,/Collapse contract/);
+ panel.onclick({target:{closest:selector=>selector==='.collapse-contract'}});
+ assert.equal(first.focused,true);
+ assert.equal(first.ariaExpanded,'false');
+ assert.equal(first.textContent,'View contract');
+ assert.equal(panel.innerHTML,'');
+ assert.equal(ui.requests.length,requests);
 });
 
 test('contract output edits use outcome probabilities and leave ranking order and saved prices untouched',async()=>{

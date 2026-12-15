@@ -8,7 +8,7 @@ import {createHostedServer} from '../hosted-server.js';
 const origin='https://counters.example';
 const host=new URL(origin).host;
 const browser='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const browserHeaders={'Sec-Fetch-Site':'same-origin','X-CounterS':'1'};
+const browserHeaders={'Sec-Fetch-Site':'same-origin','X-CounterS':'1','X-CounterS-Page':'a'.repeat(32)};
 const fixtureName='AK-47 | Uncharted (Factory New)';
 const fixtureSteamId='76561198000000000';
 const inventoryPath='/api/inventory?steamId='+fixtureSteamId+'&format=workspace';
@@ -184,7 +184,7 @@ test('hosted quote and thumbnail routes keep vendor requests fixed and reject un
  const skin=catalog.find(item=>item.name==='AK-47 | Uncharted');
  assert.ok(skin?.image);
  const imagePath='/api/skin-image?id='+encodeURIComponent(skin.id);
- const nativeImageHeaders={'Sec-Fetch-Site':'same-origin'};
+ const nativeImageHeaders=browserHeaders;
  assert.equal((await client.request(imagePath,{headers:nativeImageHeaders})).status,428);
  assert.deepEqual(vendors,[]);
 

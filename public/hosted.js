@@ -3,10 +3,12 @@ const routes=new Map([
  ['/api/inventory','GET'],['/api/price','GET'],
  ['/api/prices/cached','POST'],['/api/prices/csroi','POST'],
 ]);
+const pageId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+const browserHeaders={'X-CounterS':'1','X-CounterS-Page':pageId};
 let catalog,worker,calculating=false,verifiedUntil=0,verification;
 
 async function request(path,{method='GET',body,signal}={}){
- const headers=path==='/api/catalog'?{}:{'X-CounterS':'1'};
+ const headers=path==='/api/catalog'?{}:{...browserHeaders};
  if(method==='POST')headers['Content-Type']='application/json';
  const response=await fetch(path,{method,body,headers,signal,credentials:'omit',redirect:'error',mode:'same-origin'});
  if(!response.ok){
@@ -97,11 +99,18 @@ async function thumbnail(path){
  if(!/^\/api\/skin-image\?id=skin-[a-z0-9-]+$/.test(path))return;
  for(let attempt=0;attempt<2;attempt++){
   await verify();
-  const response=await fetch(path,{mode:'same-origin',credentials:'omit',redirect:'error'});
-  if(response.ok){
-   if(response.headers.get('content-type')!=='image/png')return;
-   const blob=await response.blob();
-   return blob.size<=512*1024?blob:undefined;
+  let response;
+  try{
+   response=await fetch(path,{headers:browserHeaders,mode:'same-origin',credentials:'omit',redirect:'error'});
+   if(response.ok){
+    if(response.headers.get('content-type')!=='image/png')return;
+    const blob=await response.blob();
+    return blob.size<=512*1024?blob:undefined;
+   }
+  }catch{
+   if(attempt)return;
+   await new Promise(resolve=>setTimeout(resolve,500));
+   continue;
   }
   if(attempt||response.headers.has('Retry-After'))return;
   if(response.status===428)verifiedUntil=0;

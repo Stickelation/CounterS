@@ -100,6 +100,7 @@ test('hosted transport proves through its own origin, retries one expired proof 
   assert.equal(options.mode,'same-origin');
   assert.equal(options.redirect,'error');
   assert.equal(options.headers['X-CounterS'],'1');
+  assert.match(options.headers['X-CounterS-Page'],/^[a-f0-9]{32}$/);
   if(path==='/api/challenge'){
    if(options.method==='GET')return Response.json(ready?{ready:true}:{challenge});
    assert.equal(options.headers['Content-Type'],'application/json');
@@ -210,6 +211,7 @@ test('hosted thumbnails share one verified fetch per skin, recover once from 428
   assert.equal(options.credentials,'omit');
   assert.equal(options.redirect,'error');
   if(path==='/api/challenge')return Response.json({ready:true,remainingMs:900_000});
+  assert.match(options.headers['X-CounterS-Page'],/^[a-f0-9]{32}$/);
   if(path===missing){
    if(++imageAttempts===1){
     detached.isConnected=false;

@@ -92,16 +92,49 @@ globalThis.CounterSHostedApi=async function hostedApi(path,options={}){
  }
 };
 
-// Saved workspaces need no proof until a user requests live data or images.
-globalThis.CounterSHostedImages=async panel=>{
- const images=panel.querySelectorAll('.contract-skin-image[data-src]');
- if(!images.length)return;
- try{
+// Resolve each skin once per panel. Respect rate limits and permanent errors.
+async function thumbnail(path){
+ if(!/^\/api\/skin-image\?id=skin-[a-z0-9-]+$/.test(path))return;
+ for(let attempt=0;attempt<2;attempt++){
   await verify();
-  for(const image of images)if(image.isConnected)image.src=image.dataset.src;
- }catch{
-  for(const image of images)image.remove();
+  const response=await fetch(path,{mode:'same-origin',credentials:'omit',redirect:'error'});
+  if(response.ok){
+   if(response.headers.get('content-type')!=='image/png')return;
+   const blob=await response.blob();
+   return blob.size<=512*1024?blob:undefined;
+  }
+  if(attempt||response.headers.has('Retry-After'))return;
+  if(response.status===428)verifiedUntil=0;
+  else if([502,503,504].includes(response.status))await new Promise(resolve=>setTimeout(resolve,500));
+  else return;
  }
+}
+
+globalThis.CounterSHostedImages=async panel=>{
+ const groups=new Map();
+ for(const img of panel.querySelectorAll('.contract-skin-image[data-src]')){
+  const path=img.dataset.src;
+  if(!groups.has(path))groups.set(path,[]);
+  groups.get(path).push(img);
+ }
+ const queue=groups.entries();
+ async function load(){
+  for(const [path,images] of queue){
+   if(!images.some(img=>img.isConnected))continue;
+   const blob=await thumbnail(path).catch(()=>null);
+   for(const img of images){
+    if(!img.isConnected)continue;
+    if(!blob){img.remove();continue;}
+    const url=URL.createObjectURL(blob);
+    const release=()=>URL.revokeObjectURL(url);
+    img.addEventListener('load',release,{once:true});
+    img.addEventListener('error',release,{once:true});
+    img.loading='eager';
+    img.src=url;
+   }
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(3,groups.size)},load));
 };
 
 await import('/app.js');

@@ -21,7 +21,7 @@ const quote=price=>({price,currency:'USD',source:'steam-lowest-listing',timestam
 const prices={'Fixture input (Factory New)':quote(1),'Fixture output (Factory New)':quote(30)};
 const analysisBody=JSON.stringify({inventory,prices,floatRule:'normalized'});
 
-function boot(fetch,now=Date.now){
+function boot(fetch,now=Date.now,URLClass=URL){
  const instances=[];
  class FixtureWorker{
   constructor(path,options){
@@ -47,9 +47,9 @@ function boot(fetch,now=Date.now){
   }
   terminate(){this.terminated=true;}
  }
- const context={fetch,Worker:FixtureWorker,crypto:webcrypto,TextEncoder,DOMException,setTimeout,Date:class extends Date{static now(){return now();}}};
+ const context={fetch,Worker:FixtureWorker,crypto:webcrypto,TextEncoder,DOMException,setTimeout,URL:URLClass,Date:class extends Date{static now(){return now();}}};
  runInNewContext(browserSource,context);
- return {api:context.CounterSHostedApi,instances};
+ return {api:context.CounterSHostedApi,hostedImages:context.CounterSHostedImages,instances};
 }
 
 test('hosted browser analyzes real contracts in its worker and cancels without sending inventory to the server',async()=>{
@@ -165,4 +165,76 @@ test('hosted browser proof cache honors short remaining time and keeps a fourtee
  await api(price);
  assert.deepEqual(calls.slice(-2),['/api/challenge',price]);
  assert.equal(calls.filter(path=>path==='/api/challenge').length,3);
+});
+
+test('hosted thumbnails share one verified fetch per skin, recover once from 428 and leave rate limits alone',async()=>{
+ const missing='/api/skin-image?id=skin-a7838b4ba71f';
+ const limited='/api/skin-image?id=skin-9a7c16468868';
+ const urls=[];
+ const revoked=[];
+ class FixtureURL extends URL{
+  static createObjectURL(blob){
+   assert.ok(blob instanceof Blob);
+   assert.equal(blob.type,'image/png');
+   assert.equal(blob.size,8);
+   const url='blob:https://counters.example/'+(urls.length+1);
+   urls.push({blob,url});
+   return url;
+  }
+  static revokeObjectURL(url){revoked.push(url);}
+ }
+ function thumbnail(src){
+  const handlers=new Map();
+  return {
+   dataset:{src},isConnected:true,src:'',
+   addEventListener(event,handler,options){
+    assert.equal(options.once,true);
+    handlers.set(event,handler);
+   },
+   dispatch(event){handlers.get(event)?.();},
+   remove(){this.isConnected=false;},
+  };
+ }
+ function panel(...images){
+  return {querySelectorAll(selector){
+   assert.equal(selector,'.contract-skin-image[data-src]');
+   return images;
+  }};
+ }
+ const first=thumbnail(missing),second=thumbnail(missing),detached=thumbnail(missing);
+ const calls=[];
+ let imageAttempts=0;
+ const {hostedImages}=boot(async(path,options)=>{
+  calls.push(path);
+  assert.equal(options.mode,'same-origin');
+  assert.equal(options.credentials,'omit');
+  assert.equal(options.redirect,'error');
+  if(path==='/api/challenge')return Response.json({ready:true,remainingMs:900_000});
+  if(path===missing){
+   if(++imageAttempts===1){
+    detached.isConnected=false;
+    return Response.json({error:'Verify again.'},{status:428});
+   }
+   return new Response(new Blob([Uint8Array.of(137,80,78,71,13,10,26,10)],{type:'image/png'}));
+  }
+  assert.equal(path,limited);
+  return Response.json({error:'Rate limited.'},{status:429,headers:{'Retry-After':'30'}});
+ },()=>1_000,FixtureURL);
+ await hostedImages(panel(first,second,detached));
+ assert.deepEqual(calls,['/api/challenge',missing,'/api/challenge',missing]);
+ assert.equal(urls.length,2);
+ assert.equal(urls[0].blob,urls[1].blob);
+ assert.equal(first.src,urls[0].url);
+ assert.equal(second.src,urls[1].url);
+ assert.equal(detached.src,'');
+ first.dispatch('load');
+ second.dispatch('error');
+ assert.deepEqual(revoked,urls.map(item=>item.url));
+
+ const throttled=thumbnail(limited);
+ await hostedImages(panel(throttled));
+ assert.deepEqual(calls,['/api/challenge',missing,'/api/challenge',missing,limited]);
+ assert.equal(throttled.isConnected,false);
+ assert.equal(throttled.src,'');
+ assert.equal(urls.length,2);
 });

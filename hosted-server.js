@@ -1,5 +1,5 @@
 import http from 'node:http';
-import {isIP} from 'node:net';
+import {BlockList,isIP} from 'node:net';
 import {createHash,randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {createLowestListingProvider} from './lib/steam-prices.js';
@@ -18,8 +18,20 @@ for(const skin of catalog)for(const prefix of ['','StatTrak™ ','Souvenir ']){
   names.add(prefix+skin.name+' ('+wear+')');
  }
 }
+const home='https://counters-cs2.onrender.com/';
+const googleNetworks=new BlockList();
+for(const range of JSON.parse(await read('./data/google-crawlers.json'))){
+ const [address,prefix]=range.split('/');
+ googleNetworks.addSubnet(address,Number(prefix),isIP(address)===6?'ipv6':'ipv4');
+}
 const files=new Map([
- ['/',['text/html',(await read('./public/index.template.html')).replace('src="/app.js"','src="/hosted.js"')]],
+ ['/robots.txt',['text/plain','User-agent: *\nAllow: /\nAllow: /api/catalog$\nDisallow: /api/\nSitemap: '+home+'sitemap.xml\n']],
+ ['/sitemap.xml',['application/xml','<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+home+'</loc></url></urlset>']],
+ ['/',['text/html',(await read('./public/index.template.html')).replace('<title>CounterS</title>',
+  '<title>CS2 Trade Up Calculator | CounterS</title>\n'+
+  '  <meta name="description" content="Compare CS2 trade-up contracts using your Steam inventory. Check exact floats, outcome odds, expected profit and ROI with Steam prices or CSROI estimates.">\n'+
+  '  <link rel="canonical" href="'+home+'">')
+ .replace('src="/app.js"','src="/hosted.js"')]],
  ['/api/catalog',['application/json',JSON.stringify(catalog)]],
  ['/style.css',['text/css',await read('./public/style.css')]],
  ['/tradeup.js',['text/javascript',await read('./lib/tradeup.js')]],
@@ -137,7 +149,6 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    if(req.url.length>1200)reject(414,'URL too long.');
    const url=new URL(req.url,origin),path=url.pathname,time=now();
    const ua=req.headers['user-agent']??'';
-   if(!ua||/bot\b|crawler|spider|headlesschrome|wget|curl\/|python-requests|scrapy/i.test(ua))reject(403,'Use a browser to open CounterS.');
    // Only the managed deployment uses the last address added by its ingress.
    const ip=render?req.headers['x-forwarded-for']?.split(',').at(-1).trim():req.socket.remoteAddress;
    if(!isIP(ip))reject(403,'Missing client address.');
@@ -154,6 +165,13 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    const peer=clients.get(ip);
    peer.last=time;
    take(peer.limits,'all',600,time);
+   const google=/\b(?:Googlebot|Google-InspectionTool)\b/i.test(ua);
+   const discovery=path==='/robots.txt'||path==='/sitemap.xml';
+   if(!discovery&&(!ua||google||/bot\b|crawler|spider|headlesschrome|wget|curl\/|python-requests|scrapy/i.test(ua))){
+    if(!google||!files.has(path)||!googleNetworks.check(ip,isIP(ip)===6?'ipv6':'ipv4')){
+     reject(403,'Use a browser to open CounterS.');
+    }
+   }
    if(files.has(path)){
     if(req.method!=='GET'&&req.method!=='HEAD')reject(405,'Method not allowed.');
     const [type,data]=files.get(path);

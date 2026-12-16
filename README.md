@@ -134,3 +134,9 @@ Anyone with the URL can use the app. Contract analysis runs in a browser worker.
 The image service caches up to 16 MiB of validated public PNGs in memory, honors cache expiry and pauses uncached fetches on Steam rate limits. Hosted contract details fetch each distinct thumbnail once per view, with up to three downloads at a time. A stale browser check or temporary gateway error can trigger one retry. Rate-limited responses are never retried automatically.
 
 If a browser blocks an import before Steam is contacted, open the HTTPS site in a new tab to reload the hosted client. Live requests send referrer information only to the same origin. The server accepts a suppressed Origin when the browser confirms a same-origin request. Explicit cross-site requests are rejected.
+
+## Google Search
+
+The hosted homepage uses the canonical URL https://counters-cs2.onrender.com/ and publishes robots.txt and sitemap.xml. Googlebot and Google Inspection Tool may fetch the same public page, scripts, styles and bundled catalog as browsers when the ingress address matches Google’s common crawler ranges. Live endpoints retain their verification checks. Discovery files are public.
+
+Refresh data/google-crawlers.json from https://developers.google.com/static/crawling/ipranges/common-crawlers.json when Google changes its ranges. Store only the IPv4 and IPv6 CIDR strings in a JSON array, review the diff and run npm test. The running app makes no Google requests. Use a URL-prefix property in Search Console for this host.

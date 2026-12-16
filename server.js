@@ -1,3 +1,5 @@
+import {localApiStatus} from './lib/local-security.js';
+import {limitedFetch} from './lib/limited-fetch.js';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -14,8 +16,9 @@ const port=Number(process.env.PORT||3000);
 async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>2_000_000)throw Error('Request exceeds 2 MB.');}return JSON.parse(raw);}
 const send=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
 const quoteCache=await openSteamPriceCache(new URL('./data/.steam-price-cache.json',import.meta.url));
-const lowestListing=createLowestListingProvider({quoteCache});
-const getInventory=createSteamInventoryProvider(catalog);
+const fetchImpl=limitedFetch(fetch);
+const lowestListing=createLowestListingProvider({quoteCache,fetchImpl});
+const getInventory=createSteamInventoryProvider(catalog,{fetchImpl});
 const getSkinImage=createSteamSkinImageProvider(catalog);
 const skinForName=createWeaponSkinLookup(catalog);
 const csroiPrices=createCsroiPriceProvider({supportsName:skinForName});
@@ -31,6 +34,13 @@ const server=http.createServer(async(req,res)=>{
  if(!origin)return send(res,403,{error:'CounterS requires a local loopback address.'});
  const url=new URL(req.url,origin);
  if(url.origin!==origin)return send(res,403,{error:'CounterS requires a local loopback address.'});
+ if(url.pathname.startsWith('/api/')){
+  if(req.method==='POST'&&!['/api/analyze','/api/prices/cached','/api/prices/csroi'].includes(url.pathname)){
+   return send(res,405,{error:'Method not allowed.'});
+  }
+  const status=localApiStatus(req.headers,req.method,origin);
+  if(status!==200)return send(res,status,{error:status===415?'Expected application/json.':'Open the local CounterS page to make this request.'});
+ }
  if(req.method==='GET'&&url.pathname==='/api/catalog')return send(res,200,catalog);
  if(req.method==='GET'&&url.pathname==='/api/health')return send(res,200,{ok:true,catalog:catalog.length});
  if(req.method==='GET'&&url.pathname==='/api/skin-image'){
@@ -56,7 +66,7 @@ const server=http.createServer(async(req,res)=>{
   return send(res,200,Object.fromEntries(quotes));
  }
  if(req.method==='POST'&&url.pathname==='/api/prices/csroi'){
-  if(req.headers.origin!==origin)return send(res,403,{error:'Refresh CSROI estimates from the CounterS page.'});
+  if(req.headers.origin!==origin&&req.headers['sec-fetch-site']!=='same-origin')return send(res,403,{error:'Refresh CSROI estimates from the CounterS page.'});
   const names=supportedPriceNames((await body(req)).names);
   return send(res,200,await csroiPrices(names));
  }

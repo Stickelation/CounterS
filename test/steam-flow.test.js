@@ -59,7 +59,7 @@ test('the running app loads public weapon skins and can append catalog skins by 
     const method = options.method ?? 'GET';
     const req = Object.assign(Readable.from(options.body ? [options.body] : []), {
       method, url: url.pathname + url.search, socket: {localPort: 3000},
-      headers: {host: url.host, ...(method === 'POST' ? {origin} : {}), ...headers},
+      headers: {...Object.fromEntries(new Headers(options.headers)), host: url.host, ...(method === 'POST' ? {origin} : {}), ...headers},
     });
     let status;
     const outputHeaders = new Headers();

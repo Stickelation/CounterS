@@ -1,3 +1,4 @@
+import {limitedFetch} from './lib/limited-fetch.js';
 import http from 'node:http';
 import {BlockList,isIP} from 'node:net';
 import {createHash,randomBytes} from 'node:crypto';
@@ -82,24 +83,6 @@ async function jsonBody(req,limit){
  }
  try{return JSON.parse(Buffer.concat(chunks).toString());}
  catch{reject(400,'Invalid JSON.');}
-}
-// Upstream responses can be compressed. Bound the decoded payload before parsing.
-function limitedFetch(fetchImpl){
- return async (url,options)=>{
-  const response=await fetchImpl(url,{...options,redirect:'error',credentials:'omit'});
-  if(!response.ok){await response.body?.cancel();return response;}
-  if(!response.body)throw Error('Empty upstream response.');
-  const max=new URL(url).pathname.startsWith('/inventory/')?12*1024*1024:65536;
-  let size=0;
-  const body=response.body.pipeThrough(new TransformStream({
-   transform(chunk,controller){
-    size+=chunk.byteLength;
-    if(size>max)throw Error('Upstream response too large.');
-    controller.enqueue(chunk);
-   }
-  }));
-  return new Response(body,{headers:response.headers,status:response.status});
- };
 }
 function take(bucket,key,limit,time){
  if(!bucket[key]||bucket[key].end<=time)bucket[key]={end:time+60000,count:0};

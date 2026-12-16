@@ -90,3 +90,7 @@ To test the alternative, choose **CSROI estimates (bulk)** under **Price source*
 ## Hosted builds
 
 Keep server.js loopback-only. Deploy only start-hosted.js on Render using the reviewed version branch and render.yaml. Preserve browser-only analysis, fixed provider destinations, request limits and same-origin checks. Run the hosted tests and verify live import, quotes and images separately from local startup. Never add credentials or log user data.
+
+## Security review
+
+Assign a dedicated Security agent to review changes affecting network access, import handling, storage, hosting, permissions and dependencies. Have Security prioritize concrete risks and coordinate regression cases with Tester. Preserve loopback-only development, browser compatibility and existing rate limits. Prefer inexpensive checks that require no extra round trips. Document residual risks and any live settings that could not be verified.

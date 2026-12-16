@@ -99,3 +99,24 @@ test('verified Googlebot can index and render hosted files while provider routes
  assert.equal((await client.request('/',{...verified,hostname:'other.example'})).status,403);
  assert.equal(client.vendorCalls(),0);
 });
+
+test('hosted Google ownership verification serves only its exact public file',async t=>{
+ const client=await listen(t);
+ const filename='googleeefa820c20f90312.html';
+ const path='/'+filename;
+
+ const ownership=await client.request(path,{userAgent:''});
+ assert.equal(ownership.status,200);
+ assert.match(ownership.headers['content-type'],/text\/html/i);
+ assert.equal(ownership.text,'google-site-verification: '+filename);
+ assert.equal(ownership.headers['x-robots-tag'],'noindex');
+
+ const head=await client.request(path,{method:'HEAD',userAgent:''});
+ assert.equal(head.status,200);
+ assert.equal(head.text,'');
+ assert.equal(head.headers['x-robots-tag'],'noindex');
+
+ assert.equal((await client.request(path,{method:'POST'})).status,405);
+ assert.equal((await client.request('/google0000000000000000.html')).status,404);
+ assert.equal(client.vendorCalls(),0);
+});

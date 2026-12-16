@@ -25,7 +25,10 @@ for(const range of JSON.parse(await read('./data/google-crawlers.json'))){
  const [address,prefix]=range.split('/');
  googleNetworks.addSubnet(address,Number(prefix),isIP(address)===6?'ipv6':'ipv4');
 }
+// Public Search Console ownership file. Never reflect arbitrary filenames.
+const verificationFile='googleeefa820c20f90312.html';
 const files=new Map([
+ ['/'+verificationFile,['text/html','google-site-verification: '+verificationFile]],
  ['/robots.txt',['text/plain','User-agent: *\nAllow: /\nAllow: /api/catalog$\nDisallow: /api/\nSitemap: '+home+'sitemap.xml\n']],
  ['/sitemap.xml',['application/xml','<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+home+'</loc></url></urlset>']],
  ['/',['text/html',(await read('./public/index.template.html')).replace('<title>CounterS</title>',
@@ -149,11 +152,15 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    peer.last=time;
    take(peer.limits,'all',600,time);
    const google=/\b(?:Googlebot|Google-InspectionTool)\b/i.test(ua);
-   const discovery=path==='/robots.txt'||path==='/sitemap.xml';
+   const discovery=path==='/'+verificationFile||path==='/robots.txt'||path==='/sitemap.xml';
    if(!discovery&&(!ua||google||/bot\b|crawler|spider|headlesschrome|wget|curl\/|python-requests|scrapy/i.test(ua))){
     if(!google||!files.has(path)||!googleNetworks.check(ip,isIP(ip)===6?'ipv6':'ipv4')){
      reject(403,'Use a browser to open CounterS.');
     }
+   }
+   if(path==='/'+verificationFile){
+    if(origin+'/'!==home)reject(404,'Not found.');
+    res.setHeader('X-Robots-Tag','noindex');
    }
    if(files.has(path)){
     if(req.method!=='GET'&&req.method!=='HEAD')reject(405,'Method not allowed.');

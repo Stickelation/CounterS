@@ -120,3 +120,30 @@ test('hosted Google ownership verification serves only its exact public file',as
  assert.equal((await client.request('/google0000000000000000.html')).status,404);
  assert.equal(client.vendorCalls(),0);
 });
+
+test('Google Inspection Tool can render through the Render ingress using its crawler address',async t=>{
+ const client=await listen(t);
+ const verified={
+  userAgent:'Mozilla/5.0 (compatible; Google-InspectionTool/1.0;)',
+  forwardedFor:ordinaryAddress,
+  headers:{'CF-Connecting-IP':crawlerAddress},
+ };
+ assert.equal((await client.request('/',verified)).status,200);
+ assert.equal((await client.request('/api/catalog',verified)).status,200);
+ const protectedRequest={
+  ...verified,
+  headers:{...verified.headers,'Sec-Fetch-Site':'same-origin','X-CounterS':'1','X-CounterS-Page':'a'.repeat(32)},
+ };
+ assert.equal((await client.request('/api/inventory?steamId=76561198000000000',protectedRequest)).status,403);
+
+ const spoofedForwardedAddress={
+  ...verified,forwardedFor:crawlerAddress+', '+ordinaryAddress,
+  headers:{'CF-Connecting-IP':'198.51.100.10'},
+ };
+ assert.equal((await client.request('/',spoofedForwardedAddress)).status,403);
+ const malformedAddress={
+  ...verified,headers:{'CF-Connecting-IP':crawlerAddress+', '+ordinaryAddress},
+ };
+ assert.equal((await client.request('/',malformedAddress)).status,403);
+ assert.equal(client.vendorCalls(),0);
+});

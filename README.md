@@ -137,7 +137,7 @@ If a browser blocks an import before Steam is contacted, open the HTTPS site in 
 
 ## Google Search
 
-The hosted homepage uses the canonical URL https://counters-cs2.onrender.com/ and publishes robots.txt and sitemap.xml. Googlebot and Google Inspection Tool may fetch the same public page, scripts, styles and bundled catalog as browsers when the ingress address matches Google’s common crawler ranges. Live endpoints retain their verification checks. Discovery files are public.
+The hosted homepage uses the canonical URL https://counters-cs2.onrender.com/ and publishes robots.txt and sitemap.xml. Googlebot and Google Inspection Tool may fetch the same public page, scripts, styles and bundled catalog as browsers when the ingress address matches Google’s common crawler ranges. On Render the public file check uses a single CF-Connecting-IP when present, otherwise the final forwarded address. This proxy hint does not authenticate callers or change quotas. Live endpoints retain their verification checks. Discovery files are public.
 
 Refresh data/google-crawlers.json from https://developers.google.com/static/crawling/ipranges/common-crawlers.json when Google changes its ranges. Store only the IPv4 and IPv6 CIDR strings in a JSON array, review the diff and run npm test. The running app makes no Google requests. Use a URL-prefix property in Search Console for this host.
 

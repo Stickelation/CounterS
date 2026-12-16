@@ -154,7 +154,10 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    const google=/\b(?:Googlebot|Google-InspectionTool)\b/i.test(ua);
    const discovery=path==='/'+verificationFile||path==='/robots.txt'||path==='/sitemap.xml';
    if(!discovery&&(!ua||google||/bot\b|crawler|spider|headlesschrome|wget|curl\/|python-requests|scrapy/i.test(ua))){
-    if(!google||!files.has(path)||!googleNetworks.check(ip,isIP(ip)===6?'ipv6':'ipv4')){
+    // Only a hint for public assets. Keep quotas and live API checks on the original address.
+    const crawlerIp=render?(req.headers['cf-connecting-ip']??ip):ip;
+    const family=isIP(crawlerIp);
+    if(!google||!files.has(path)||!family||!googleNetworks.check(crawlerIp,family===6?'ipv6':'ipv4')){
      reject(403,'Use a browser to open CounterS.');
     }
    }

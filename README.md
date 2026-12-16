@@ -144,3 +144,5 @@ Refresh data/google-crawlers.json from https://developers.google.com/static/craw
 ## Local API safeguards
 
 Local API calls reject conflicting browser origin or fetch metadata. Send POST bodies as uncompressed application/json. Loopback command-line health and quote checks still work. Both servers cap decoded Steam inventory pages at 12 MiB and individual price responses at 64 KiB. These checks require no additional network calls.
+
+Keep the public Google ownership HTML file in hosted-server.js available on the canonical Render host for Search Console rechecks. The server serves only the assigned filename, excludes it from indexing and does not expose files from disk.

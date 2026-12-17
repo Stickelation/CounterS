@@ -35,6 +35,8 @@ if(standalone){
 }
 function updateControls(){
  const busy=inventoryBusy||analyzing||Boolean(priceRefresh);
+ for(const button of document.querySelectorAll('.simulate-contract'))button.disabled=busy;
+ for(const button of document.querySelectorAll('.execute-contract'))button.disabled=busy;
  for(const field of document.querySelectorAll('.price-field input'))field.disabled=busy;
  for(const selector of ['#analyze','#manual-add','#manual-name','#manual-float','#manual-stattrak','#float-rule','#clear'])$(selector).disabled=busy;
  for(const control of [rarityScope,locationScope])control.disabled=busy;
@@ -74,11 +76,18 @@ function post(path,data,signal){return api(path,{method:'POST',headers:{'Content
 function activePrices(workspace=state,source=priceSource){
  return source==='csroi'?workspace.csroiPrices??{}:workspace.prices??{};
 }
+// Keep consumed assets in their saved positions across later edits and appends.
+const executedAssets=new Map();
+function savedInventory(){
+ if(!executedAssets.size)return state.inventory;
+ let next=0;
+ return Array.from({length:state.inventory.length+executedAssets.size},(_,i)=>executedAssets.get(i)??state.inventory[next++]);
+}
 function workspaceData(){
  const {inventory,prices,csroiPrices}=state;
  return priceSource==='csroi'||Object.keys(csroiPrices).length?{inventory,prices,csroiPrices,priceSource}:{inventory,prices};
 }
-function persist(){try{localStorage.setItem('counters-workspace',JSON.stringify(workspaceData()));}catch{notice('Session only. Export inventory to save.');}}
+function persist(){try{localStorage.setItem('counters-workspace',JSON.stringify({...workspaceData(),inventory:savedInventory()}));}catch{notice('Session only. Export inventory to save.');}}
 function removeLegacyDemo(workspace){
  if(!Array.isArray(workspace?.inventory))throw Error('Import needs an inventory array.');
  const inventory=workspace.inventory.filter(item=>!/^demo-(?:[0-9]|1[01])$/.test(item?.assetId??''));
@@ -289,12 +298,93 @@ function drawResults(missing){
  const warning=result.truncated
   ?`<p class="warning">Scored ${result.checked.toLocaleString()} of ${total.toLocaleString()} combinations.${skipped} Unchecked combinations may rank higher.</p>`
   :skipped?`<p>${skipped}</p>`:'';
- $('#results').innerHTML=warning+(result.best.length?result.best.map((base,n)=>{const c=scenario(base);const names=[...new Set(c.inputs.map(i=>skin(i).collectionName.replace(/^The /,'')))];return `<article class="contract-card"><span class="rank">${String(n+1).padStart(2,'0')}</span><div class="contract-info"><strong>${esc(names.join(' + '))}</strong><p>${esc(['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified'][skin(c.inputs[0]).rarity])} → next tier · ${c.inputs[0].stattrak?'StatTrak':'Standard'} · ${c.outcomes.length} possible outputs${c.edited?' · Edited outputs · original rank':''}</p></div><div class="contract-metrics"><div class="contract-metric"><small>INPUT VALUE</small><strong>${money(c.cost)}</strong></div><div class="contract-metric"><small>EXPECTED OUTPUT</small><strong>${money(c.expected)}</strong></div><div class="contract-metric roi"><small>GROSS ROI</small><strong class="${c.grossRoi<0?'negative':''}">${pct(c.grossRoi)}</strong></div></div><button class="secondary inspect" aria-controls="details" aria-expanded="false" data-index="${n}">View contract</button></article>`;}).join(''):`<div class="empty"><p>${result.checked?'Missing prices. Refresh Steam prices to calculate ROI.':'Requires 10 skins of the same rarity and StatTrak status, with floats.'}</p></div>`);
+ $('#results').innerHTML=warning+(result.best.length?result.best.map((base,n)=>{const c=scenario(base);const names=[...new Set(c.inputs.map(i=>skin(i).collectionName.replace(/^The /,'')))];return `<article class="contract-card"><span class="rank">${String(n+1).padStart(2,'0')}</span><button type="button" class="simulate-contract" data-index="${n}" aria-label="Simulate execution of contract ${n+1}">Simulate execution</button><div class="contract-info"><strong>${esc(names.join(' + '))}</strong><p>${esc(['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified'][skin(c.inputs[0]).rarity])} → next tier · ${c.inputs[0].stattrak?'StatTrak':'Standard'} · ${c.outcomes.length} possible outputs${c.edited?' · Edited outputs · original rank':''}</p></div><div class="contract-metrics"><div class="contract-metric"><small>INPUT VALUE</small><strong>${money(c.cost)}</strong></div><div class="contract-metric"><small>EXPECTED OUTPUT</small><strong>${money(c.expected)}</strong></div><div class="contract-metric roi"><small>GROSS ROI</small><strong class="${c.grossRoi<0?'negative':''}">${pct(c.grossRoi)}</strong></div></div><div class="contract-actions"><button class="secondary inspect" aria-controls="details" aria-expanded="false" data-index="${n}">View contract</button><button type="button" class="secondary execute-contract" data-index="${n}" aria-label="Mark contract ${n+1} executed">Mark executed</button></div><div class="execution-note" id="execution-${n}" hidden><span id="execution-description-${n}">Remove these 10 skins for this session and recalculate? No Steam trade is made and no output is added. Reload to restore.</span> <button type="button" class="secondary cancel-execution">Cancel</button></div></article>`;}).join(''):`<div class="empty"><p>${result.checked?'Missing prices. Refresh Steam prices to calculate ROI.':'Requires 10 skins of the same rarity and StatTrak status, with floats.'}</p></div>`);
+ document.querySelectorAll('.simulate-contract').forEach(button=>{
+  const index=Number(button.dataset.index);
+  const base=result.best[index];
+  button.onclick=()=>simulateContract(base,index+1);
+ });
+ document.querySelectorAll('.execute-contract').forEach(button=>{
+  const contract=result.best[Number(button.dataset.index)];
+  const n=Number(button.dataset.index);
+  const note=$('#execution-'+n);
+  const cancel=note.querySelector('.cancel-execution');
+  const toggle=confirming=>{
+   note.hidden=!confirming;
+   button.textContent=confirming?'Confirm removal':'Mark executed';
+   button.setAttribute('aria-label',confirming?'Confirm removal for contract '+(n+1):'Mark contract '+(n+1)+' executed');
+   if(confirming)button.setAttribute('aria-describedby','execution-description-'+n);
+   else button.removeAttribute('aria-describedby');
+  };
+  cancel.onclick=()=>{toggle(false);button.focus();};
+  button.onclick=()=>{
+   if(inventoryBusy||analyzing||priceRefresh||!result?.best.includes(contract))return;
+   if(!note.hidden)return markExecuted(contract);
+   toggle(true);
+  };
+ });
  document.querySelectorAll('.inspect').forEach(button=>button.onclick=()=>{
   const contract=result.best[Number(button.dataset.index)];
   if(contract!==expandedContract)return details(contract);
   closeDetails();
   syncInspectButtons();
+ });
+}
+function drawOutcome(outcomes,roll=Math.random()){
+ let cumulative=0;
+ for(const outcome of outcomes){
+  cumulative+=outcome.probability;
+  if(roll<cumulative)return outcome;
+ }
+ // Decimal probabilities can sum to slightly less than one.
+ return outcomes.at(-1);
+}
+function simulateContract(base,rank){
+ if(inventoryBusy||analyzing||priceRefresh||!result?.best.includes(base))return;
+ const contract=scenario(base);
+ const outcome=drawOutcome(contract.outcomes);
+ const dialog=document.createElement('dialog');
+ dialog.className='simulation';
+ dialog.setAttribute('aria-labelledby','simulation-heading');
+ dialog.innerHTML=`<small>CONTRACT ${rank} · SIMULATION</small>
+  <h2 id="simulation-heading">Simulated outcome</h2>
+  ${contractSkin(outcome)}
+  <dl><div><dt>Float</dt><dd>${displayedFloat(outcome.float)}</dd></div>
+  <div><dt>Chance</dt><dd>${(outcome.probability*100).toFixed(2)}%</dd></div>
+  <div><dt>Price (USD)</dt><dd>${money(outcome.quote.price)}</dd></div></dl>
+  <small>${provenance(outcome.quote)}</small>
+  <p>Preview only. Your inventory is unchanged.</p>
+  <form method="dialog"><button autofocus>Close</button></form>`;
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ dialog.addEventListener('click',event=>{
+  if(event.target!==dialog)return;
+  const r=dialog.getBoundingClientRect();
+  if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();
+ });
+ document.body.append(dialog);
+ dialog.showModal();
+ dialog.querySelectorAll('.contract-skin-image').forEach(img=>img.addEventListener('error',()=>img.remove(),{once:true}));
+ if(typeof globalThis.CounterSHostedImages==='function')globalThis.CounterSHostedImages(dialog);
+}
+function markExecuted(contract){
+ if(inventoryBusy||analyzing||priceRefresh||!result?.best.includes(contract))return;
+ const ids=new Set(contract.inputs.map(item=>String(item.assetId)));
+ const used=item=>ids.has(String(item.assetId));
+ const selected=scopedInventory();
+ if(ids.size!==10||selected.filter(used).length!==10||state.inventory.filter(used).length!==10){
+  return notice('Could not match all 10 assets. Reload your inventory and try again.',true);
+ }
+ return changeInventory(async()=>{
+  const remaining=selected.filter(item=>!used(item));
+  const analysis=remaining.length?await analyzeWorkspace({...state,inventory:remaining}):null;
+  savedInventory().forEach((item,index)=>{
+   if(used(item))executedAssets.set(index,item);
+  });
+  state.inventory=state.inventory.filter(item=>!used(item));
+  scenarios.clear();
+  result=analysis;
+  refresh();
+  notice('Marked contract executed. Removed 10 skins for this session only. Reload to restore.');
  });
 }
 function provenance(q){
@@ -608,7 +698,9 @@ async function changeInventory(work){
  inventoryBusy=true;updateControls();
  try{await work();}catch(e){notice(e.message,true);}finally{inventoryBusy=false;updateControls();}
 }
-async function applyWorkspace(next,{useMarketCache=false}={}){
+async function applyWorkspace(next,{useMarketCache=false,append=false}={}){
+ // The saved workspace also restores session-only removals on reload.
+ if(append&&next.inventory.length+executedAssets.size>2000)throw Error('Saved inventory cannot exceed 2,000 items, including skins marked executed this session.');
  next=removeLegacyDemo(next);
  const cache=rememberMarketQuotes();
  const prices=next.prices??{};
@@ -621,6 +713,7 @@ async function applyWorkspace(next,{useMarketCache=false}={}){
   workspace.prices=Object.fromEntries(Object.entries(workspace.prices).filter(([marketName])=>names.has(marketName)));
   if(!next.csroiPrices)workspace.csroiPrices=Object.fromEntries(Object.entries(csroiPrices).filter(([name])=>names.has(name)));
  }
+ if(!append)executedAssets.clear();
  scenarios.clear();priceSource=source;state=workspace;result=analysis;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();updateControls();
  if(next.report){
   const {imported,unsupported,missingFloat,invalidFloat}=next.report;
@@ -688,7 +781,7 @@ $('#manual-form').onsubmit=e=>{
   const stattrak=$('#manual-stattrak').checked;
   if(stattrak&&!finish.stattrak)throw Error('This skin does not support StatTrak.');
   const item={assetId:'manual-'+crypto.randomUUID(),skinId:finish.id,float,stattrak, floatSource:'manual'};
-  await applyWorkspace({...state,inventory:[...state.inventory,item]});
+  await applyWorkspace({...state,inventory:[...state.inventory,item]},{append:true});
   $('#manual-float').value='';
   notice('Added '+name(item)+'.');
  });
@@ -756,7 +849,7 @@ if(!standalone){
   updateControls();
   storageNotice('Scanning the same public inventory…');
   const items=await storageSnapshot(steamId);
-  const existing=new Set(state.inventory.map(item=>String(item.assetId)));
+  const existing=new Set(savedInventory().map(item=>String(item.assetId)));
   let missingFloats=0;
   for(const row of items){
    if(typeof row.assetId!=='string'||!/^\d{1,30}$/.test(row.assetId)||baseline.has(row.assetId)||existing.has(row.assetId)||candidates.has(row.assetId))continue;
@@ -798,9 +891,9 @@ if(!standalone){
   if(!storageScan)return;
   const {candidates,selected}=storageScan;
   if(!selected.size)return;
-  const existing=new Set(state.inventory.map(item=>String(item.assetId)));
+  const existing=new Set(savedInventory().map(item=>String(item.assetId)));
   const added=[...selected].filter(id=>!existing.has(id)).map(id=>candidates.get(id));
-  if(added.length)await applyWorkspace({...state,inventory:[...state.inventory,...added]});
+  if(added.length)await applyWorkspace({...state,inventory:[...state.inventory,...added]},{append:true});
   resetStorageScan();
   $('#storage-unit-label').value='';
   storageNotice(`Added ${added.length} storage ${added.length===1?'skin':'skins'}.`);
@@ -809,7 +902,7 @@ if(!standalone){
 async function loadPublicInventory(steamId){
  notice('Loading weapon skins from your public Steam inventory…');
  const next=await api('/api/inventory?'+new URLSearchParams({steamId,format:'workspace'}));
- const previousById=new Map(state.inventory.map(item=>[String(item.assetId),item]));
+ const previousById=new Map(savedInventory().map(item=>[String(item.assetId),item]));
  const loaded=next.inventory.map(item=>{
   const previous=previousById.get(item.assetId);
   const storageUnit=previous?.storageUnit;
@@ -817,13 +910,13 @@ async function loadPublicInventory(steamId){
   return storageUnit?{...item,storageUnit}:item;
  });
  const loadedIds=new Set(loaded.map(item=>item.assetId));
- const saved=state.inventory.filter(item=>(item.storageUnit||String(item.assetId).startsWith('manual-'))&&!loadedIds.has(String(item.assetId)));
+ const saved=savedInventory().filter(item=>(item.storageUnit||String(item.assetId).startsWith('manual-'))&&!loadedIds.has(String(item.assetId)));
  await applyWorkspace({...next,inventory:[...loaded,...saved]},{useMarketCache:true});
 }
 $('#steam-id-form').onsubmit=e=>{
  e.preventDefault();return changeInventory(()=>loadPublicInventory($('#steam-id').value.trim()));
 };
-$('#clear').onclick=()=>{scenarios.clear();rememberMarketQuotes();state={inventory:[],prices:{},csroiPrices:{}};result=null;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
+$('#clear').onclick=()=>{executedAssets.clear();scenarios.clear();rememberMarketQuotes();state={inventory:[],prices:{},csroiPrices:{}};result=null;updateScopeOptions();saveScope();$('#filter').value='';persist();refresh();notice('Inventory cleared.');};
 try{
  skinsById=new Map((await api('/api/catalog')).map(s=>[s.id,s]));
  $('#manual-options').innerHTML=[...skinsById.values()].map(s=>'<option value="'+esc(s.name)+'"></option>').join('');

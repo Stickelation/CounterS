@@ -80,6 +80,14 @@ The server exposes public weapon inventory retrieval (`/api/inventory?steamId=..
 
 Imported quotes support `steam-last-sale` for a user-supplied last-sale assertion and `steam-history` for aggregated sale history. Imported quotes are not independently verified. Quotes older than 24 hours are marked stale in details; staleness is not an automatic exclusion. All quotes are USD; no exchange conversion is performed. ROI ignores sticker premiums, float premiums, market depth, and execution slippage.
 
+### Track completed trade-ups
+
+Choose **Simulate execution** for a single random preview weighted by the contract’s outcome probabilities. The popup shows the result, float, odds and current price including any output override. Images require the running app and an available Steam thumbnail. Close the preview to return without changing inventory or rankings.
+
+After completing a trade-up in CS2, choose **Mark executed** on its ranked card and confirm. CounterS removes those ten specific assets from the current page and ranks the remaining inventory using your active filters and quotes. Other copies of the same finish stay available. If fewer than ten compatible skins remain, there may be no further contracts.
+
+An explicit inventory export contains only the remaining skins. This only tracks inputs. It sends no trade to Steam and adds no predicted reward. Reload the page to restore the saved inventory, or load your public Steam inventory again to see actual changes once Steam updates.
+
 ### Low floats and prices
 
 CounterS marks inputs and potential outputs below 0.01 as **Low float**. The Steam price overview and the Steam estimates in CSROI's bulk snapshot share a single quote per market name and wear tier. Check individual listings before using a rare input. The calculator applies no automatic premium. For example, a 0.005 and a 0.060 input of the same finish can have the same quoted price but produce different output wear. Both physical skins can be useful, including together in one contract.
@@ -123,7 +131,7 @@ The bundled 1,455-entry single-collection weapon-finish catalog derives from [By
 
 ## Public hosting on Render
 
-The local server stays on loopback. Never tunnel it or deploy `server.js`. For the separate hosted build use the [Render Blueprint](https://render.com/docs/blueprint-spec) in `render.yaml` from the reviewed V1.7 branch. Choose a single Free web service, manual deployments and the assigned HTTPS onrender.com hostname. No keys, payment information, database or persistent disk are needed. Run `npm test` locally before deployment. Check `/api/health`, then verify a public import, prices, contract details and images in a browser after each release.
+The local server stays on loopback. Never tunnel it or deploy `server.js`. For the separate hosted build use the [Render Blueprint](https://render.com/docs/blueprint-spec) in `render.yaml` from the reviewed V1.8 branch. Choose a single Free web service, manual deployments and the assigned HTTPS onrender.com hostname. No keys, payment information, database or persistent disk are needed. Run `npm test` locally before deployment. Check `/api/health`, then verify a public import, prices, contract details and images in a browser after each release.
 
 Anyone with the URL can use the app. Contract analysis runs in a browser worker. Saved inventory and overrides stay in browser storage, so clear site data on shared devices. The host processes public Steam IDs, inventory responses, requested listing names and image IDs. URLs may appear in provider logs. Steam receives inventory and listing requests. The CSROI snapshot request sends no user data.
 

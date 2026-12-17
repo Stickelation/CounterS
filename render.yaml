@@ -3,7 +3,7 @@ services:
     name: counters-cs2
     runtime: node
     plan: free
-    branch: V1.7
+    branch: V1.8
     autoDeployTrigger: off
     buildCommand: node --check start-hosted.js && node --check hosted-server.js
     startCommand: node start-hosted.js

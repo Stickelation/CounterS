@@ -27,7 +27,7 @@ const workspaceKey='counters-workspace';
 const assetIds=items=>items.map(item=>item.assetId).sort();
 const storageFixture=()=>new Map([[workspaceKey,JSON.stringify(initialWorkspace)]]);
 
-async function openApp(storage,{standalone=false}={}){
+async function openApp(storage,{standalone=false,storageSnapshots=[]}={}){
  const elements=new Map(),requests=[],dialogs=[];
  let exportedBlob,roll=0;
  const api=createStandaloneApi(catalog);
@@ -82,6 +82,10 @@ async function openApp(storage,{standalone=false}={}){
  async function handle(path,options){
   const body=options?.body?JSON.parse(options.body):undefined;
   requests.push({path,body});
+  if(path==='/api/inventory?steamId=76561198000000000'){
+   assert.ok(storageSnapshots.length);
+   return {items:storageSnapshots.shift()};
+  }
   if(path==='/api/prices/csroi')return {
    downloadedAt:timestamp,quotes:Object.fromEntries(body.names.filter(name=>csroiPrices[name]).map(name=>[name,csroiPrices[name]])),
   };
@@ -246,4 +250,51 @@ test('simulation selects weighted outcomes at the probability boundary and never
  assert.equal(ui.element('#count').textContent,'10');
  assert.equal(ui.requests.length,requestCount);
  assert.deepEqual(storage,before);
+});
+
+test('manual and storage appends count executed assets toward the 2,000 saved-item limit',async()=>{
+ const fullInventory=[
+  ...inventory.slice(0,10),
+  ...Array.from({length:1_990},(_,index)=>({
+   assetId:'souvenir-'+index,skinId:a.id,float:.03,souvenir:true,
+  })),
+ ];
+ const souvenirName='Souvenir '+marketName(a,.03);
+ const workspace={...initialWorkspace,inventory:fullInventory,
+  prices:{...prices,[souvenirName]:prices[marketName(a,.03)]},
+ };
+ const storedText=JSON.stringify(workspace);
+ const storage=new Map([[workspaceKey,storedText]]);
+ const ui=await openApp(storage,{
+  storageSnapshots:[[],[{assetId:'100000',skinId:b.id,float:.03}]],
+ });
+ assert.equal(ui.element('#count').textContent,'2000');
+ assert.equal(ui.element('#roi').textContent,'+300.00%');
+ await ui.execute();
+ assert.equal(ui.element('#count').textContent,'1990');
+ const analysisCount=ui.requests.filter(request=>request.path==='/api/analyze').length;
+
+ const submit={preventDefault(){}};
+ ui.element('#manual-name').value=b.name;
+ ui.element('#manual-float').value='.03';
+ await ui.element('#manual-form').onsubmit(submit);
+ assert.match(ui.element('#notice').textContent,/Saved inventory cannot exceed 2,000 items/);
+ assert.equal(ui.element('#count').textContent,'1990');
+ assert.equal(storage.get(workspaceKey),storedText);
+
+ ui.element('#storage-steam-id').value='76561198000000000';
+ await ui.element('#storage-scan-form').onsubmit(submit);
+ await ui.element('#storage-scan').onclick();
+ ui.element('#storage-candidates').onchange({target:{name:'storage-skin',value:'100000',checked:true}});
+ assert.equal(ui.element('#storage-add').disabled,false);
+ await ui.element('#storage-add').onclick();
+ assert.match(ui.element('#storage-status').textContent,/Saved inventory cannot exceed 2,000 items/);
+ assert.equal(ui.requests.filter(request=>request.path==='/api/analyze').length,analysisCount);
+ assert.equal(ui.element('#count').textContent,'1990');
+ assert.equal(storage.get(workspaceKey),storedText);
+
+ const reloaded=await openApp(storage);
+ assert.equal(reloaded.element('#count').textContent,'2000');
+ assert.equal(reloaded.element('#roi').textContent,'+300.00%');
+ assert.deepEqual(reloaded.savedWorkspace,workspace);
 });

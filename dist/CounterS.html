@@ -1697,6 +1697,8 @@ async function changeInventory(work){
  try{await work();}catch(e){notice(e.message,true);}finally{inventoryBusy=false;updateControls();}
 }
 async function applyWorkspace(next,{useMarketCache=false,append=false}={}){
+ // The saved workspace also restores session-only removals on reload.
+ if(append&&next.inventory.length+executedAssets.size>2000)throw Error('Saved inventory cannot exceed 2,000 items, including skins marked executed this session.');
  next=removeLegacyDemo(next);
  const cache=rememberMarketQuotes();
  const prices=next.prices??{};

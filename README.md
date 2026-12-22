@@ -154,3 +154,11 @@ Refresh data/google-crawlers.json from https://developers.google.com/static/craw
 Local API calls reject conflicting browser origin or fetch metadata. Send POST bodies as uncompressed application/json. Loopback command-line health and quote checks still work. Both servers cap decoded Steam inventory pages at 12 MiB and individual price responses at 64 KiB. These checks require no additional network calls.
 
 Keep the public Google ownership HTML file in hosted-server.js available on the canonical Render host for Search Console rechecks. The server serves only the assigned filename, excludes it from indexing and does not expose files from disk.
+
+### Static search homepage
+
+The separate Render static site at https://counters-tradeups.onrender.com/ serves a two-outcome ROI example and a link to the full inventory calculator. It needs no live prices or account data. The original calculator keeps its own origin, browser workspace, API protections and Search Console property. On the free Node service, a cold start can delay requests and Render can serve a disallow-all robots file while asleep.
+
+For the static site only, use the reviewed V1.9 release and run `node scripts/build-search-homepage.js` with an empty or absent `.search-site` directory. Publish only that output directory. Keep automatic deployment off. Render supplies the public origin through `RENDER_EXTERNAL_URL`. The build emits seven public files including the Google verification page. Keep the two services separate and never publish the repository root.
+
+Verify the homepage, canonical link, robots.txt, sitemap.xml and ownership file on the assigned hostname. In Search Console use its own URL-prefix property. Submit its sitemap and inspect the live URL. Check the example starts at 14.29% gross ROI and the inventory link opens the existing calculator. Run `npm.cmd test` before release.

@@ -12,3 +12,4 @@ secrets.json
 coverage/
 /data/.steam-price-cache.json
 /data/.steam-price-cache.json.*.tmp
+/.search-site/

@@ -21,7 +21,7 @@ const quote=price=>({price,currency:'USD',source:'steam-lowest-listing',timestam
 const prices={'Fixture input (Factory New)':quote(1),'Fixture output (Factory New)':quote(30)};
 const analysisBody=JSON.stringify({inventory,prices,floatRule:'normalized'});
 
-function boot(fetch,now=Date.now,URLClass=URL){
+function boot(fetch,now=Date.now,URLClass=URL,origin,delay=setTimeout){
  const instances=[];
  class FixtureWorker{
   constructor(path,options){
@@ -47,7 +47,7 @@ function boot(fetch,now=Date.now,URLClass=URL){
   }
   terminate(){this.terminated=true;}
  }
- const context={fetch,Worker:FixtureWorker,crypto:webcrypto,TextEncoder,DOMException,setTimeout,URL:URLClass,Date:class extends Date{static now(){return now();}}};
+ const context={fetch,location:{origin},Worker:FixtureWorker,crypto:webcrypto,TextEncoder,DOMException,TypeError,setTimeout:delay,URL:URLClass,Date:class extends Date{static now(){return now();}}};
  runInNewContext(browserSource,context);
  return {api:context.CounterSHostedApi,hostedImages:context.CounterSHostedImages,instances};
 }
@@ -242,4 +242,31 @@ test('hosted thumbnails share one verified fetch per skin, recover once from 428
  assert.equal(throttled.isConnected,false);
  assert.equal(throttled.src,'');
  assert.equal(urls.length,2);
+});
+
+test('static calculator stays local until live data is requested and uses only the fixed API host',async()=>{
+ const calls=[],waits=[];
+ const origin='https://counters-tradeups.onrender.com';
+ const server='https://counters-cs2.onrender.com';
+ const {api}=boot(async(url,options)=>{
+  calls.push(url);
+  assert.equal(options.credentials,'omit');
+  assert.equal(options.redirect,'error');
+  if(url==='/catalog.json'){
+   assert.equal(options.mode,'same-origin');
+   return Response.json(catalog);
+  }
+  assert.equal(options.mode,'cors');
+  assert.equal(options.headers['X-CounterS'],'1');
+  if(calls.length===2)throw new TypeError('cold start');
+  if(url===server+'/api/challenge')return Response.json({ready:true});
+  return Response.json({error:'slow down'},{status:429,headers:{'Retry-After':'90'}});
+ },Date.now,URL,origin,(cb,ms)=>{waits.push(ms);cb();});
+ await api('/api/catalog');
+ assert.equal((await api('/api/analyze',{method:'POST',body:analysisBody})).checked,1);
+ assert.deepEqual(calls,['/catalog.json']);
+ await assert.rejects(api('https://example.invalid/api/inventory'),/Unsupported/);
+ await assert.rejects(api('/api/prices/csroi',{method:'POST',body:'[]'}),e=>e.retryAfter===90&&e.status===429);
+ assert.deepEqual(waits,[4000]);
+ assert.deepEqual(calls,['/catalog.json',server+'/api/challenge',server+'/api/challenge',server+'/api/prices/csroi']);
 });

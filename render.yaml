@@ -3,7 +3,7 @@ services:
     name: counters-cs2
     runtime: node
     plan: free
-    branch: V1.8
+    branch: V1.10
     autoDeployTrigger: off
     buildCommand: node --check start-hosted.js && node --check hosted-server.js
     startCommand: node start-hosted.js
@@ -15,14 +15,14 @@ services:
   - type: web
     name: counters-tradeups
     runtime: static
-    branch: V1.9
+    branch: V1.10
     autoDeployTrigger: off
     buildCommand: node scripts/build-search-homepage.js
     staticPublishPath: .search-site
     headers:
       - path: /*
         name: Content-Security-Policy
-        value: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        value: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; worker-src 'self'; connect-src 'self' https://counters-cs2.onrender.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
       - path: /*
         name: Referrer-Policy
         value: no-referrer

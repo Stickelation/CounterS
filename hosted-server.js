@@ -20,6 +20,7 @@ for(const skin of catalog)for(const prefix of ['','StatTrak™ ','Souvenir ']){
  }
 }
 const home='https://counters-cs2.onrender.com/';
+const calculatorOrigin='https://counters-tradeups.onrender.com';
 const googleNetworks=new BlockList();
 for(const range of JSON.parse(await read('./data/google-crawlers.json'))){
  const [address,prefix]=range.split('/');
@@ -34,7 +35,7 @@ const files=new Map([
  ['/',['text/html',(await read('./public/index.template.html')).replace('<title>CounterS</title>',
   '<title>CS2 Trade Up Calculator | CounterS</title>\n'+
   '  <meta name="description" content="Compare CS2 trade-up contracts using your Steam inventory. Check exact floats, outcome odds, expected profit and ROI with Steam prices or CSROI estimates.">\n'+
-  '  <link rel="canonical" href="'+home+'">')
+  '  <link rel="canonical" href="'+calculatorOrigin+'/">')
  .replace('src="/app.js"','src="/hosted.js"')]],
  ['/api/catalog',['application/json',JSON.stringify(catalog)]],
  ['/style.css',['text/css',await read('./public/style.css')]],
@@ -56,6 +57,44 @@ const routes=new Map([
  ['/api/challenge',['GET','POST']],['/api/skin-image',['GET']],['/api/inventory',['GET']],
  ['/api/price',['GET']],['/api/prices/cached',['POST']],['/api/prices/csroi',['POST']]
 ]);
+// This exception applies only to the two production hosts and live routes.
+// The static app serves its own catalog, assets and analysis worker.
+const allowedHeaders=['Content-Type','X-CounterS','X-CounterS-Page'];
+function allowCalculator(req,res,origin,path){
+ const preflight=req.method==='OPTIONS';
+ const methods=routes.get(path);
+ if(methods)res.setHeader('Vary','Origin');
+ if(!methods||origin+'/'!==home||req.headers.origin!==calculatorOrigin){
+  if(preflight)reject(403,'Unsupported preflight.');
+  return false;
+ }
+ const {'sec-fetch-site':site,'sec-fetch-mode':mode,referer}=req.headers;
+ if(site!==undefined&&site!=='cross-site'&&site!=='same-site')reject(403,'Invalid site.');
+ if(mode!==undefined&&mode!=='cors')reject(403,'Invalid request mode.');
+ if(referer!==undefined){
+  let source;
+  try{source=new URL(referer).origin;}catch{reject(403,'Invalid referrer.');}
+  if(source!==calculatorOrigin)reject(403,'Invalid referrer.');
+ }
+ if(preflight){
+  const method=req.headers['access-control-request-method'];
+  const requested=req.headers['access-control-request-headers'];
+  if(!methods.includes(method)||requested!==undefined&&requested.split(',').some(
+   name=>!allowedHeaders.some(header=>header.toLowerCase()===name.trim().toLowerCase())
+  ))reject(403,'Unsupported preflight.');
+  res.setHeader('Vary','Origin, Access-Control-Request-Method, Access-Control-Request-Headers');
+  res.setHeader('Access-Control-Allow-Methods',method);
+  res.setHeader('Access-Control-Allow-Headers',allowedHeaders.join(', '));
+  res.setHeader('Access-Control-Max-Age','600');
+ }else{
+  if(!methods.includes(req.method))reject(405,'Method not allowed.');
+  if(req.headers['x-counters']!=='1')reject(403,'Invalid request marker.');
+  res.setHeader('Access-Control-Expose-Headers','Retry-After');
+ }
+ res.setHeader('Access-Control-Allow-Origin',calculatorOrigin);
+ return true;
+}
+
 // Privacy settings can suppress Origin on same-origin POSTs. Require
 // independent browser evidence and always reject contradictory headers.
 function isSiteRequest(req,origin){
@@ -138,6 +177,7 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    // Only the managed deployment uses the last address added by its ingress.
    const ip=render?req.headers['x-forwarded-for']?.split(',').at(-1).trim():req.socket.remoteAddress;
    if(!isIP(ip))reject(403,'Missing client address.');
+   const calculator=allowCalculator(req,res,origin,path);
    take(globalLimits,'all',6000,time);
    if(time>=sweep){
     sweep=time+60000;
@@ -161,6 +201,7 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
      reject(403,'Use a browser to open CounterS.');
     }
    }
+   if(calculator&&req.method==='OPTIONS'){res.writeHead(204);return res.end();}
    if(path==='/'+verificationFile){
     if(origin+'/'!==home)reject(404,'Not found.');
     res.setHeader('X-Robots-Tag','noindex');
@@ -176,7 +217,7 @@ export function createHostedServer({origin='https://counters.onrender.com',fetch
    }
    if(!routes.has(path))reject(404,'Not found.');
    if(!routes.get(path).includes(req.method))reject(405,'Method not allowed.');
-   if(!isSiteRequest(req,origin)){
+   if(!calculator&&!isSiteRequest(req,origin)){
     const step=path==='/api/challenge'?'Browser verification':path==='/api/inventory'?'Inventory request':'Live request';
     reject(403,step+' blocked by CounterS before contacting the provider. Reload the page and try again.');
    }

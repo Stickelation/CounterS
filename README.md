@@ -10,6 +10,12 @@ npm start
 
 Run from the repository root and open `http://127.0.0.1:3000/`. The startup message prints the checkout path. Use `npm run dev` to restart automatically when Node source files change, and refresh the page after front-end edits. `PORT` overrides the default. `/api/health` checks the server and loaded catalog. The server listens on loopback and is intended for a single local workspace.
 
+## Reviewing contributions
+
+CounterS requires no agent skills or plugins. Check unfamiliar changes in the GitHub file list before opening them in a coding agent. Review agent instructions, hidden configuration, symlinks, scripts and deployment destinations. Use a sandbox with approval for network access. See [AGENTS.md](AGENTS.md) for the review policy.
+
+`npm test` checks the project for unexpected skill locations and guards against the incorrect private hostname previously suggested by a Render deployment skill. These checks run after checkout and cannot prevent discovery when an agent first opens a directory. They leave personal skills and settings untouched.
+
 ## Standalone visualization
 
 Run `npm run build` to generate `public/index.html` and `dist/CounterS.html`. Open either self-contained HTML file in a browser or an HTML visualization panel. It includes the skin catalog and ROI calculator, supports manual skin entry, and can import and export CounterS workspace JSON. Calculate ROI offline with saved quotes from an imported workspace.

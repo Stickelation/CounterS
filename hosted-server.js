@@ -30,8 +30,8 @@ for(const range of JSON.parse(await read('./data/google-crawlers.json'))){
 const verificationFile='googleeefa820c20f90312.html';
 const files=new Map([
  ['/'+verificationFile,['text/html','google-site-verification: '+verificationFile]],
- ['/robots.txt',['text/plain','User-agent: *\nAllow: /\nAllow: /api/catalog$\nDisallow: /api/\nSitemap: '+home+'sitemap.xml\n']],
- ['/sitemap.xml',['application/xml','<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+home+'</loc></url></urlset>']],
+ ['/robots.txt',['text/plain','User-agent: *\nAllow: /\nAllow: /api/catalog$\nDisallow: /api/\nSitemap: '+calculatorOrigin+'/sitemap.xml\n']],
+ ['/sitemap.xml',['application/xml','<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+calculatorOrigin+'/</loc></url></urlset>']],
  ['/',['text/html',(await read('./public/index.template.html')).replace('<title>CounterS</title>',
   '<title>CS2 Trade Up Calculator | CounterS</title>\n'+
   '  <meta name="description" content="Compare CS2 trade-up contracts using your Steam inventory. Check exact floats, outcome odds, expected profit and ROI with Steam prices or CSROI estimates.">\n'+

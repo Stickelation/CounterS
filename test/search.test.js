@@ -62,12 +62,12 @@ test('hosted homepage exposes searchable metadata, robots instructions and its c
  assert.match(robots.text,/^User-agent:\s*\S+/im);
  assert.ok(robots.text.includes('Allow: /api/catalog$'));
  assert.match(robots.text,/^Disallow:\s*\/api\/\s*$/im);
- assert.match(robots.text,/^Sitemap:\s*https:\/\/counters-cs2\.onrender\.com\/sitemap\.xml\s*$/im);
+ assert.deepEqual(robots.text.split(/\r?\n/).filter(line=>/^Sitemap:/i.test(line)),['Sitemap: '+canonical+'sitemap.xml']);
 
  const sitemap=await client.request('/sitemap.xml',{userAgent:''});
  assert.equal(sitemap.status,200);
  assert.match(sitemap.headers['content-type'],/\bxml\b/i);
- assert.match(sitemap.text,/<loc>https:\/\/counters-cs2\.onrender\.com\/<\/loc>/i);
+ assert.deepEqual([...sitemap.text.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match=>match[1]),[canonical]);
  assert.equal(client.vendorCalls(),0);
 });
 

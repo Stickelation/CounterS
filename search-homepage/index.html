@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>CS2 Trade Up Calculator – Odds, Profit &amp; ROI | CounterS</title>
+  <meta name="description" content="Calculate CS2 trade-up profit and ROI. Try a quick example or compare contracts from your Steam inventory with exact floats, outcome odds and skin prices.">
+  <link rel="canonical" href="{{home}}">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/calculator.js" defer></script>
+</head>
+<body>
+  <header><img src="/favicon.svg" width="34" height="34" alt="">CounterS<a href="#guide">How it works</a></header>
+  <main>
+    <section class="intro">
+      <div>
+        <h1>CS2 Trade Up <span>Calculator</span></h1>
+        <p>Find the ten skins in your Steam inventory with the best expected return. Compare possible outcomes, wear and odds before you trade up.</p>
+        <a class="launch" href="https://counters-cs2.onrender.com/">Open inventory calculator <span aria-hidden="true">↗</span></a>
+        <small>Free · No sign-in required</small>
+      </div>
+      <section class="example" aria-labelledby="title">
+        <h2 id="title">Quick ROI estimate</h2>
+        <p>Edit this two-outcome example. Prices are in USD.</p>
+        <div class="fields">
+          <label>Total input cost ($)<input type="number" step="0.01" min="0.01" max="1000000" id="cost" value="14"></label>
+          <label>Chance of A (%)<input type="number" step="any" min="0" max="100" id="chance" value="20"></label>
+          <label>Outcome A ($)<input type="number" step="0.01" min="0" max="1000000" id="high" value="60"></label>
+          <label>Outcome B ($)<input type="number" step="0.01" min="0" max="1000000" id="low" value="5"></label>
+        </div>
+        <dl aria-live="polite">
+          <div><dt>Expected value</dt><dd id="value">$16.00</dd></div>
+          <div><dt>Expected profit</dt><dd id="profit">$2.00</dd></div>
+          <div><dt>Gross ROI</dt><dd id="roi">+14.29%</dd></div>
+        </dl>
+        <small>Outcome B gets the remaining probability. Fees excluded.</small>
+      </section>
+    </section>
+    <section id="guide">
+      <h2>How to compare trade-ups</h2>
+      <div class="steps">
+        <div><h3>Load your skins</h3><p>Enter a public SteamID64 in the inventory calculator, or add skins by name and float. Standard contracts use ten skins of matching rarity and StatTrak status.</p></div>
+        <div><h3>Check prices and wear</h3><p>Choose Steam lowest listings or CSROI snapshot estimates. Exact floats affect output wear. Check for low-float premiums before using a valuable input.</p></div>
+        <div><h3>Read the odds</h3><p>Expected value is the sum of each output price multiplied by its probability. Subtract the input cost and divide by that cost for gross ROI. A positive average can still mean frequent losses.</p></div>
+      </div>
+    </section>
+  </main>
+  <footer>CounterS is independent of Valve and Steam. The inventory calculator may take a moment to start after inactivity.</footer>
+</body>
+</html>

@@ -11,3 +11,21 @@ services:
     envVars:
       - key: NODE_VERSION
         value: ">=24.5.0 <25.0.0"
+
+  - type: web
+    name: counters-tradeups
+    runtime: static
+    branch: V1.9
+    autoDeployTrigger: off
+    buildCommand: node scripts/build-search-homepage.js
+    staticPublishPath: .search-site
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff

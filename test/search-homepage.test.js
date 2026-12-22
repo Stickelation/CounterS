@@ -3,7 +3,6 @@ import {mkdtemp,mkdir,readFile,readdir,realpath,rm,writeFile} from 'node:fs/prom
 import {basename,dirname,join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {runInNewContext} from 'node:vm';
 import {buildHomepage} from '../scripts/build-search-homepage.js';
 
 const origin='https://counters-tradeups.onrender.com';
@@ -43,7 +42,8 @@ test('the static search homepage builds only public assets and points crawlers t
  const entries=await readdir(outputDir,{withFileTypes:true});
  assert.ok(entries.every(entry=>entry.isFile()));
  assert.deepEqual(entries.map(entry=>entry.name).sort(),[
-  'calculator.js','favicon.svg',ownership,'index.html','robots.txt','sitemap.xml','style.css',
+  'analysis-worker.js','app.js','catalog.json','favicon.svg','hosted.js',ownership,'index.html',
+  'robots.txt','sitemap.xml','style.css','tradeup.js',
  ].sort());
 
  const page=await checkDiscovery(outputDir,origin);
@@ -51,13 +51,18 @@ test('the static search homepage builds only public assets and points crawlers t
  const description=page.match(/<meta\b(?=[^>]*\bname="description")(?=[^>]*\bcontent="([^"]+)")[^>]*>/i)?.[1];
  assert.ok(description?.length>=20);
  assert.match(description,/trade.?up/i);
- assert.match(page,/href="https:\/\/counters-cs2\.onrender\.com\/?"/i);
+ assert.match(page,/src="\/hosted\.js"/);
+ assert.match(page,/href="\/style\.css"/);
+ assert.match(page,/href="\/favicon\.svg"/);
+ for(const id of ['inventory','steam-id-form','storage-scan-form','manual-form','price-source','refresh-prices','disable-stattrak','results']){
+  assert.ok(page.includes('id="'+id+'"'),id);
+ }
+ assert.doesNotMatch(page,/Quick ROI|\/calculator\.js/i);
  assert.equal((await readFile(join(outputDir,ownership),'utf8')).trim(),'google-site-verification: '+ownership);
 
- const alternative='https://counters-tradeups-abc123.onrender.com';
- const alternativeDir=join(directory,'alternative');
- await buildHomepage(alternative+'/',alternativeDir);
- await checkDiscovery(alternativeDir,alternative);
+ const trailingSlashDir=join(directory,'trailing-slash');
+ await buildHomepage(origin+'/',trailingSlashDir);
+ await checkDiscovery(trailingSlashDir,origin);
 });
 
 test('the static homepage rejects unsafe site origins and refuses a nonempty publishing directory',async t=>{
@@ -65,6 +70,7 @@ test('the static homepage rejects unsafe site origins and refuses a nonempty pub
  const unsafe=[
   'http://counters-tradeups.onrender.com',
   'https://another.onrender.com',
+  'https://counters-tradeups-abc123.onrender.com',
   'https://counters-tradeups.onrender.com.evil.example',
   origin+'/nested',
   origin+'/?query=value',
@@ -92,35 +98,21 @@ test('the static homepage rejects unsafe site origins and refuses a nonempty pub
  assert.equal(await readFile(join(outputDir,'marker.txt'),'utf8'),fixture);
 });
 
-test('the static example calculator responds to edits and validates the probability and price fields',async t=>{
+test('the unified website bundles the current calculator source, local analysis worker and catalog',async t=>{
  const directory=await tempBuild(t);
  const outputDir=join(directory,'site');
  await buildHomepage(origin,outputDir);
- const script=await readFile(join(outputDir,'calculator.js'),'utf8');
- const elements=new Map(Object.entries({cost:'14',high:'60',low:'5',chance:'20'}).map(([id,value])=>[id,{value}]));
- for(const id of ['value','profit','roi'])elements.set(id,{textContent:''});
- const events=new Map();
- runInNewContext(script,{document:{
-  getElementById:id=>elements.get(id),
-  addEventListener:(name,handler)=>events.set(name,handler),
- }});
- function displayed(){return ['value','profit','roi'].map(id=>elements.get(id).textContent);}
- function edit(fields){
-  for(const [id,value] of Object.entries(fields))elements.get(id).value=String(value);
-  events.get('input')();
+ const moduleFiles={
+  'app.js':'public/app.js',
+  'hosted.js':'public/hosted.js',
+  'analysis-worker.js':'public/analysis-worker.js',
+  'tradeup.js':'lib/tradeup.js',
+  'catalog.json':'data/catalog.json',
+ };
+ for(const [output,source] of Object.entries(moduleFiles)){
+  assert.equal(await readFile(join(outputDir,output),'utf8'),
+   await readFile(join(projectRoot,source),'utf8'),output);
  }
- assert.deepEqual(displayed(),['$16.00','$2.00','+14.29%']);
- edit({cost:12,high:40,low:10,chance:25});
- assert.deepEqual(displayed(),['$17.50','$5.50','+45.83%']);
- edit({chance:100});
- assert.deepEqual(displayed(),['$40.00','$28.00','+233.33%']);
- edit({chance:0});
- assert.deepEqual(displayed(),['$10.00','-$2.00','-16.67%']);
-
- for(const invalid of [{cost:0},{cost:''},{high:-1},{low:-1},{chance:101},{chance:-1},{chance:''}]){
-  edit({cost:14,high:60,low:5,chance:20,...invalid});
-  assert.deepEqual(displayed(),['—','—','—']);
- }
- edit({cost:14,high:60,low:5,chance:20});
- assert.deepEqual(displayed(),['$16.00','$2.00','+14.29%']);
+ const catalog=JSON.parse(await readFile(join(outputDir,'catalog.json'),'utf8'));
+ assert.ok(catalog.some(skin=>skin.name==='AK-47 | Uncharted'));
 });

@@ -54,7 +54,7 @@ test('hosted homepage exposes searchable metadata, robots instructions and its c
  assert.ok(description?.length>=20);
  assert.match(description,/CS2 trade.?up/i);
  const canonical=page.text.match(/<link\b(?=[^>]*\brel="canonical")(?=[^>]*\bhref="([^"]+)")[^>]*>/i)?.[1];
- assert.equal(canonical,origin+'/');
+ assert.equal(canonical,'https://counters-tradeups.onrender.com/');
 
  const robots=await client.request('/robots.txt',{userAgent:''});
  assert.equal(robots.status,200);

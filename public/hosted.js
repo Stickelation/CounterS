@@ -3,6 +3,10 @@ const routes=new Map([
  ['/api/inventory','GET'],['/api/price','GET'],
  ['/api/prices/cached','POST'],['/api/prices/csroi','POST'],
 ]);
+// The CDN serves the calculator and catalog even when the API is asleep.
+const staticSite=globalThis.location?.origin==='https://counters-tradeups.onrender.com';
+const apiOrigin=staticSite?'https://counters-cs2.onrender.com':'';
+const liveMode=staticSite?'cors':'same-origin';
 const pageId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 const browserHeaders={'X-CounterS':'1','X-CounterS-Page':pageId};
 let catalog,worker,calculating=false,verifiedUntil=0,verification;
@@ -10,7 +14,9 @@ let catalog,worker,calculating=false,verifiedUntil=0,verification;
 async function request(path,{method='GET',body,signal}={}){
  const headers=path==='/api/catalog'?{}:{...browserHeaders};
  if(method==='POST')headers['Content-Type']='application/json';
- const response=await fetch(path,{method,body,headers,signal,credentials:'omit',redirect:'error',mode:'same-origin',referrerPolicy:'same-origin'});
+ const isCatalog=path==='/api/catalog';
+ const url=isCatalog?(staticSite?'/catalog.json':path):apiOrigin+path;
+ const response=await fetch(url,{method,body,headers,signal,credentials:'omit',redirect:'error',mode:isCatalog?'same-origin':liveMode,referrerPolicy:'same-origin'});
  if(!response.ok){
   const data=await response.json().catch(()=>null);
   throw Object.assign(Error(data?.error||'Request failed.'),{
@@ -20,8 +26,21 @@ async function request(path,{method='GET',body,signal}={}){
  return response.json();
 }
 
+// A cold Render instance can fail the initial CORS preflight. Retry only
+// the read-only verification request, never a provider call or an HTTP 429.
+async function getChallenge(){
+ for(const delay of [0,4000,12000,20000,24000]){
+  if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+  try{return await request('/api/challenge');}
+  catch(error){
+   if(!staticSite||!(error instanceof TypeError))throw error;
+  }
+ }
+ throw Error('Live data service unavailable. Try again shortly.');
+}
+
 async function proveBrowser(){
- const prompt=await request('/api/challenge');
+ const prompt=await getChallenge();
  if(prompt.ready===true)return prompt.remainingMs;
  const challenge=prompt.challenge;
  if(typeof challenge!=='string'||!challenge.length||challenge.length>256)throw Error('Invalid browser check.');
@@ -101,7 +120,7 @@ async function thumbnail(path){
   await verify();
   let response;
   try{
-   response=await fetch(path,{headers:browserHeaders,mode:'same-origin',referrerPolicy:'same-origin',credentials:'omit',redirect:'error'});
+   response=await fetch(apiOrigin+path,{headers:browserHeaders,mode:liveMode,referrerPolicy:'same-origin',credentials:'omit',redirect:'error'});
    if(response.ok){
     if(response.headers.get('content-type')!=='image/png')return;
     const blob=await response.blob();
